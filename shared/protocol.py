@@ -54,6 +54,12 @@ ALLOWED_ACTIONS = frozenset(
         "agy.login_cancel",
         "agy.logout",
         "agy.remote_control",
+        "agy.set_auto_update",
+        "agy.changelog",
+        "agy.versions.list",
+        "agy.versions.pull",
+        "agy.versions.set_default",
+        "agy.versions.remove",
     }
 )
 

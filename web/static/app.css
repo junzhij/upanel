@@ -863,3 +863,41 @@ tr:last-child td { border-bottom: none; }
 }
 .toast.ok { border-left-color: var(--success); }
 .toast.err { border-left-color: var(--danger); }
+
+/* Version Management & Changelog */
+.version-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.changelog-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 62vh;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.changelog-item {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px 14px;
+}
+
+.changelog-notes {
+  margin-top: 8px;
+  font-size: 12.5px;
+  line-height: 1.58;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}

@@ -200,7 +200,14 @@ window.addEventListener("keydown", (e) => {
   }
 });
 
-function confirmModal({ title, message, confirmText = "确认", danger = false, extraCheckLabel = "" }) {
+function confirmModal({
+  title,
+  message,
+  confirmText = "确认",
+  danger = false,
+  extraCheckLabel = "",
+  extraCheckDefault = false,
+}) {
   return new Promise((resolve) => {
     let settled = false;
     openModal(
@@ -209,7 +216,7 @@ function confirmModal({ title, message, confirmText = "确认", danger = false, 
         <p style="margin:0 0 14px;color:var(--text-secondary)">${esc(message)}</p>
         ${
           extraCheckLabel
-            ? `<div class="field"><label class="inline-check"><input type="checkbox" id="cfm-extra" /> ${esc(extraCheckLabel)}</label></div>`
+            ? `<div class="field"><label class="inline-check"><input type="checkbox" id="cfm-extra" ${extraCheckDefault ? "checked" : ""} /> ${esc(extraCheckLabel)}</label></div>`
             : ""
         }
         <div class="row" style="justify-content:flex-end">
@@ -2447,23 +2454,119 @@ function openNetworkManageModal({ net, containers, onDone }) {
 }
 
 /* 5. Antigravity CLI */
-async function viewAgy(main) {
+function compareSemver(a, b) {
+  const parse = (s) => {
+    const [core, pre = ""] = String(s || "").replace(/^[vV]/, "").split("-", 2);
+    const nums = core.split(".").map((n) => parseInt(n, 10) || 0);
+    return [nums[0] || 0, nums[1] || 0, nums[2] || 0, pre ? 0 : 1, pre];
+  };
+  const ka = parse(a);
+  const kb = parse(b);
+  for (let i = 0; i < 4; i++) {
+    if (ka[i] !== kb[i]) return ka[i] > kb[i] ? 1 : -1;
+  }
+  return ka[4].localeCompare(kb[4]);
+}
+
+function openAgyChangelogModal({ endpoint, currentVersion = "", latestVersion = "" }) {
+  openModal(
+    "Antigravity CLI 更新日志",
+    `<div id="chg-wrap" class="small muted">正在加载版本说明…</div>`,
+    {
+      size: "lg",
+      onMount: async () => {
+        const wrap = document.getElementById("chg-wrap");
+        try {
+          const res = await api(endpoint);
+          const entries = res.entries || [];
+          if (entries.length === 0) {
+            wrap.innerHTML = `<div class="empty-state"><div class="small">暂无更新日志</div></div>`;
+            return;
+          }
+          wrap.className = "changelog-list";
+          wrap.innerHTML = entries
+            .map(
+              (item) => `
+              <div class="changelog-item">
+                <div class="row">
+                  <span class="mono" style="font-weight:700;font-size:14px">v${esc(item.version)}</span>
+                  ${item.version === latestVersion ? '<span class="badge badge-info">官方最新</span>' : ""}
+                  ${item.version === currentVersion ? '<span class="badge badge-success">当前安装</span>' : ""}
+                </div>
+                <div class="changelog-notes">${esc(item.notes || "")}</div>
+              </div>`
+            )
+            .join("");
+        } catch (err) {
+          wrap.innerHTML = `<div style="color:var(--danger)">${esc(err.message)}</div>`;
+        }
+      },
+    }
+  );
+}
+
+async function viewAgy(main, { forceCheck = false } = {}) {
+  const qs = forceCheck ? "?check_upstream=true&force_check=true" : "?check_upstream=true";
   const [info, cfg] = await Promise.all([
-    api(`/api/users/${targetSlug()}/agy`),
+    api(`/api/users/${targetSlug()}/agy${qs}`),
     api(`/api/users/${targetSlug()}/agy/settings`),
   ]);
   const rc = info.remote_control || { status: "inactive", active: false, instance_name: "", url: "https://antigravity.google.com" };
   const uname = state.targetProfile.username;
+  const cachedVers = info.available_versions || [];
+  const latestVer = info.latest_version || "";
+  const upstreamVer = info.upstream_version || "";
+  const defaultVer = info.default_version || "";
+  const autoUpdate = info.auto_update !== false;
+
+  const versionOptions = [];
+  if (upstreamVer || latestVer) {
+    versionOptions.push({
+      value: "latest",
+      label: `官方最新版 (${upstreamVer || latestVer})`,
+      semver: upstreamVer || latestVer,
+    });
+  } else {
+    versionOptions.push({
+      value: "latest",
+      label: "官方最新版（在线获取）",
+      semver: "",
+    });
+  }
+  for (const v of cachedVers) {
+    const tags = [];
+    if (v === info.version) tags.push("当前");
+    if (v === defaultVer) tags.push("平台默认");
+    versionOptions.push({
+      value: v,
+      label: `v${v}${tags.length ? ` (${tags.join(" · ")})` : ""}`,
+      semver: v,
+    });
+  }
+  if (cachedVers.length === 0 && defaultVer) {
+    versionOptions.push({
+      value: "",
+      label: `平台默认版本 (v${defaultVer})`,
+      semver: defaultVer,
+    });
+  }
 
   main.innerHTML = `
     <div class="page-head">
       <div class="page-title-group">
         <h2>Antigravity CLI ${statusBadge(info.status)}</h2>
-        <p class="page-sub">安装路径 <span class="mono">${esc(info.binary_path || "~/.local/bin/agy")}</span> · 支持终端直接运行 <span class="mono">agy update</span></p>
+        <p class="page-sub">安装路径 <span class="mono">${esc(info.binary_path || "~/.local/bin/agy")}</span></p>
       </div>
       <div class="row">
-        <button class="btn ${info.installed ? "btn-sm" : "btn-sm btn-primary"}" id="agy-install">${info.installed ? "修复 PATH" : "安装 CLI"}</button>
-        ${info.installed ? `<button class="btn btn-sm" id="agy-reinstall">重新安装</button>` : ""}
+        ${
+          info.installed && info.update_available && latestVer
+            ? `<button class="btn btn-sm btn-primary" id="agy-upgrade-top">升级至 v${esc(latestVer)}</button>`
+            : !info.installed
+              ? `<button class="btn btn-sm btn-primary" id="agy-install-top">安装 CLI</button>`
+              : ""
+        }
+        <button class="btn btn-sm" id="agy-check-up">检查更新</button>
+        ${info.installed || cachedVers.length > 0 || defaultVer ? `<button class="btn btn-sm" id="agy-changelog">更新日志</button>` : ""}
         ${
           info.installed
             ? `<button class="btn btn-sm ${info.logged_in ? "" : "btn-primary"}" id="agy-login">${info.logged_in ? "重新认证" : "账号认证"}</button>`
@@ -2474,7 +2577,22 @@ async function viewAgy(main) {
     </div>
 
     <div class="grid-3">
-      <div class="stat-card"><div class="stat-label">CLI 版本</div><div class="stat-value mono">${esc(info.version || "未安装")}</div></div>
+      <div class="stat-card">
+        <div class="stat-label">CLI 版本</div>
+        <div class="stat-value mono">${esc(info.version ? `v${info.version}` : "未安装")}</div>
+        <div class="stat-sub row" style="gap:6px;margin-top:6px">
+          ${
+            info.installed && info.update_available && latestVer
+              ? `<span class="badge badge-warning">可升级 v${esc(latestVer)}</span>`
+              : info.installed && info.version
+                ? `<span class="badge badge-success">已是最新</span>`
+                : defaultVer
+                  ? `<span class="badge">默认 v${esc(defaultVer)}</span>`
+                  : ""
+          }
+          ${info.installed ? (autoUpdate ? '<span class="badge">自动更新开启</span>' : '<span class="badge badge-info">版本已锁定</span>') : ""}
+        </div>
+      </div>
       <div class="stat-card">
         <div class="stat-label">Google 账号认证</div>
         <div class="stat-value">${info.logged_in ? '<span class="badge badge-success badge-dot">已登录</span>' : '<span class="badge">未登录</span>'}</div>
@@ -2485,6 +2603,56 @@ async function viewAgy(main) {
         <div class="stat-value">${rc.active ? '<span class="badge badge-success badge-dot">运行中</span>' : '<span class="badge">未开启</span>'}</div>
         ${rc.instance_name ? `<div class="stat-sub mono truncate" title="${esc(rc.instance_name)}">${esc(rc.instance_name)}</div>` : ""}
       </div>
+    </div>
+
+    <div class="card">
+      <div class="row-between" style="margin-bottom:12px">
+        <h3 style="margin:0">版本管理</h3>
+        <div class="row">
+          ${defaultVer ? `<span class="badge">平台默认 v${esc(defaultVer)}</span>` : ""}
+          ${upstreamVer ? `<span class="badge badge-info">官方最新 v${esc(upstreamVer)}</span>` : ""}
+          ${cachedVers.length > 0 ? `<span class="badge">本地已缓存 ${cachedVers.length} 个版本</span>` : ""}
+        </div>
+      </div>
+
+      <div class="row" style="align-items:flex-end;margin-bottom:${info.installed ? "12px" : "0"}">
+        <div class="field" style="flex:1;min-width:230px;margin-bottom:0">
+          <label for="agy-ver-select">${info.installed ? "目标版本（升级 / 切换 / 回滚）" : "选择安装版本"}</label>
+          <select id="agy-ver-select">
+            ${versionOptions
+              .map(
+                (opt) =>
+                  `<option value="${esc(opt.value)}" data-semver="${esc(opt.semver)}">${esc(opt.label)}</option>`
+              )
+              .join("")}
+          </select>
+        </div>
+        <div class="field" style="margin-bottom:6px">
+          <label class="inline-check">
+            <input type="checkbox" id="agy-pin-check" ${!autoUpdate ? "checked" : ""} />
+            锁定所选版本（关闭后台自动更新）
+          </label>
+        </div>
+        <button class="btn btn-primary" id="agy-switch-ver">${info.installed ? "应用所选版本" : "安装所选版本"}</button>
+        ${info.installed ? `<button class="btn" id="agy-fix-path">修复 PATH</button>` : ""}
+      </div>
+
+      ${
+        info.installed
+          ? `
+        <div class="version-bar">
+          <div>
+            <div style="font-weight:600;font-size:13px">${autoUpdate ? "后台自动更新：已开启" : "后台自动更新：已关闭（版本锁定）"}</div>
+            <div class="small muted">${
+              autoUpdate
+                ? "CLI 在日常运行期间会自动跟进官方新版本。"
+                : "已锁定当前版本，CLI 与远程控制守护进程不会自动覆盖升级。"
+            }</div>
+          </div>
+          <button class="btn btn-sm" id="agy-toggle-au">${autoUpdate ? "锁定当前版本" : "开启自动更新"}</button>
+        </div>`
+          : ""
+      }
     </div>
 
     ${
@@ -2531,20 +2699,109 @@ async function viewAgy(main) {
     </div>
   `;
 
-  const triggerInstall = async (overwrite) => {
+  const triggerInstall = async ({ overwrite = false, version = "", pinVersion = null, title = "安装 Antigravity CLI" } = {}) => {
     try {
+      const body = { overwrite, version };
+      if (pinVersion !== null) body.pin_version = pinVersion;
       const res = await api(`/api/users/${targetSlug()}/agy/install`, {
         method: "POST",
-        body: { overwrite },
+        body,
       });
-      openJobModal(res.job_id, "安装 Antigravity CLI", () => viewAgy(main));
+      openJobModal(res.job_id, title, () => viewAgy(main));
     } catch (err) {
       toast(err.message, "err");
     }
   };
-  document.getElementById("agy-install").onclick = () => triggerInstall(false);
-  const reBtn = document.getElementById("agy-reinstall");
-  if (reBtn) reBtn.onclick = () => triggerInstall(true);
+
+  const verSelect = document.getElementById("agy-ver-select");
+  const pinCheck = document.getElementById("agy-pin-check");
+  if (verSelect && pinCheck) {
+    verSelect.onchange = () => {
+      const chosenSemver = verSelect.selectedOptions[0]?.dataset?.semver || "";
+      if (chosenSemver && latestVer && compareSemver(chosenSemver, latestVer) < 0) {
+        pinCheck.checked = true;
+      }
+    };
+  }
+
+  document.getElementById("agy-switch-ver").onclick = () => {
+    const ver = verSelect.value;
+    const label = ver === "latest" ? "官方最新版" : ver ? `v${ver}` : "平台默认版";
+    triggerInstall({
+      overwrite: true,
+      version: ver,
+      pinVersion: pinCheck.checked,
+      title: info.installed ? `切换至 ${label}` : `安装 ${label}`,
+    });
+  };
+
+  const upTopBtn = document.getElementById("agy-upgrade-top");
+  if (upTopBtn) {
+    upTopBtn.onclick = () =>
+      triggerInstall({
+        overwrite: true,
+        version: "latest",
+        pinVersion: false,
+        title: `升级至 v${latestVer}`,
+      });
+  }
+
+  const instTopBtn = document.getElementById("agy-install-top");
+  if (instTopBtn) {
+    instTopBtn.onclick = () =>
+      triggerInstall({
+        overwrite: false,
+        version: defaultVer ? "" : "latest",
+        title: "安装 Antigravity CLI",
+      });
+  }
+
+  const fixPathBtn = document.getElementById("agy-fix-path");
+  if (fixPathBtn) {
+    fixPathBtn.onclick = () => triggerInstall({ overwrite: false, title: "修复 CLI 环境路径" });
+  }
+
+  document.getElementById("agy-check-up").onclick = async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    btn.textContent = "检查中…";
+    try {
+      await viewAgy(main, { forceCheck: true });
+      toast("已刷新官方版本信息");
+    } catch (err) {
+      toast(err.message, "err");
+      btn.disabled = false;
+      btn.textContent = "检查更新";
+    }
+  };
+
+  const chgBtn = document.getElementById("agy-changelog");
+  if (chgBtn) {
+    chgBtn.onclick = () =>
+      openAgyChangelogModal({
+        endpoint: `/api/users/${targetSlug()}/agy/changelog?limit=12`,
+        currentVersion: info.version || "",
+        latestVersion: upstreamVer || latestVer,
+      });
+  }
+
+  const toggleAuBtn = document.getElementById("agy-toggle-au");
+  if (toggleAuBtn) {
+    toggleAuBtn.onclick = async () => {
+      toggleAuBtn.disabled = true;
+      try {
+        await api(`/api/users/${targetSlug()}/agy/auto-update`, {
+          method: "PUT",
+          body: { enabled: !autoUpdate },
+        });
+        toast(!autoUpdate ? "已开启后台自动更新" : "已锁定当前版本");
+        await viewAgy(main);
+      } catch (err) {
+        toast(err.message, "err");
+        toggleAuBtn.disabled = false;
+      }
+    };
+  }
 
   const startRemoteControl = async (name = "") => {
     const startBtn = document.getElementById("agy-rc-start");
@@ -3293,19 +3550,142 @@ async function viewAdminDomains(main) {
 }
 
 /* 8. Admin Settings & Audit */
-async function viewAdminSettings(main) {
-  const [sys, cfg, jobsRes, auditRes] = await Promise.all([
+function openAgyRolloutModal({ agyVer, prefillVersion = "", onDone }) {
+  const versions = agyVer.versions || [];
+  const upVer = agyVer.upstream?.latest_version || "";
+  const defVer = agyVer.default_version || "";
+  const userVers = agyVer.user_versions || [];
+
+  const verOpts = [];
+  if (defVer) {
+    verOpts.push({ value: defVer, label: `v${defVer}（平台默认）` });
+  }
+  if (upVer && upVer !== defVer) {
+    verOpts.push({ value: "latest", label: `官方最新版 (v${upVer})` });
+  }
+  for (const v of versions) {
+    if (!verOpts.some((o) => o.value === v.version)) {
+      verOpts.push({ value: v.version, label: `v${v.version}` });
+    }
+  }
+  if (verOpts.length === 0) {
+    verOpts.push({ value: "latest", label: "官方最新版（在线获取）" });
+  }
+
+  openModal(
+    "批量同步用户 CLI 版本",
+    `
+      <form id="agy-ro-form">
+        <div class="field">
+          <label for="ro-ver">目标版本</label>
+          <select id="ro-ver">
+            ${verOpts
+              .map(
+                (o) =>
+                  `<option value="${esc(o.value)}" ${prefillVersion && o.value === prefillVersion ? "selected" : ""}>${esc(o.label)}</option>`
+              )
+              .join("")}
+          </select>
+        </div>
+        <div class="field">
+          <label for="ro-pin">自动更新策略</label>
+          <select id="ro-pin">
+            <option value="">保持各用户现有设置</option>
+            <option value="false">允许后台自动更新</option>
+            <option value="true">锁定所选版本（关闭后台自动更新）</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>同步范围</label>
+          <label class="inline-check" style="margin-bottom:8px">
+            <input type="checkbox" id="ro-installed-only" checked />
+            自动同步所有已安装 CLI 的活跃用户
+          </label>
+          <div id="ro-users-box" class="hidden" style="border:1px solid var(--border);border-radius:8px;padding:10px;max-height:160px;overflow-y:auto">
+            ${
+              userVers.length === 0
+                ? `<div class="muted small">暂无可选用户</div>`
+                : userVers
+                    .map(
+                      (u) => `
+                  <label class="inline-check" style="display:flex;margin-bottom:6px">
+                    <input type="checkbox" data-ro-user="${esc(u.username)}" ${u.installed ? "checked" : ""} />
+                    <span class="mono">${esc(u.username)}</span>
+                    <span class="muted small">(${u.installed ? `当前 v${esc(u.version || "?")}` : "未安装"})</span>
+                  </label>`
+                    )
+                    .join("")
+            }
+          </div>
+        </div>
+        <div class="row" style="justify-content:flex-end">
+          <button type="button" class="btn" id="ro-cancel">取消</button>
+          <button type="submit" class="btn btn-primary" id="ro-submit">开始推送</button>
+        </div>
+      </form>
+    `,
+    {
+      onMount: (body) => {
+        document.getElementById("ro-cancel").onclick = closeModal;
+        const onlyChk = document.getElementById("ro-installed-only");
+        const box = document.getElementById("ro-users-box");
+        onlyChk.onchange = () => box.classList.toggle("hidden", onlyChk.checked);
+
+        document.getElementById("agy-ro-form").onsubmit = async (e) => {
+          e.preventDefault();
+          const btn = document.getElementById("ro-submit");
+          const pinRaw = document.getElementById("ro-pin").value;
+          const payload = {
+            version: document.getElementById("ro-ver").value,
+            pin_version: pinRaw === "" ? null : pinRaw === "true",
+          };
+          if (!onlyChk.checked) {
+            payload.usernames = Array.from(body.querySelectorAll("[data-ro-user]:checked")).map(
+              (el) => el.dataset.roUser
+            );
+          }
+          btn.disabled = true;
+          try {
+            const res = await api("/api/admin/agy/versions/rollout", {
+              method: "POST",
+              body: payload,
+            });
+            closeModal();
+            openJobModal(res.job_id, "批量同步 Antigravity CLI 版本", onDone);
+          } catch (err) {
+            btn.disabled = false;
+            toast(err.message, "err");
+          }
+        };
+      },
+    }
+  );
+}
+
+async function viewAdminSettings(main, { forceCheck = false } = {}) {
+  const verQs = forceCheck ? "?check_upstream=true&force_check=true" : "?check_upstream=true";
+  const [sys, cfg, agyVer, jobsRes, auditRes] = await Promise.all([
     api("/api/admin/system"),
     api("/api/admin/settings"),
+    api(`/api/admin/agy/versions${verQs}`).catch(() => ({
+      default_version: "",
+      versions: [],
+      upstream: {},
+      user_versions: [],
+    })),
     api("/api/jobs?limit=25"),
     api("/api/admin/audit?limit=50"),
   ]);
   const w = sys.worker || {};
+  const up = agyVer.upstream || {};
+  const cachedVers = agyVer.versions || [];
+  const userVers = agyVer.user_versions || [];
+
   main.innerHTML = `
     <div class="page-head">
       <div class="page-title-group">
         <h2>系统与审计</h2>
-        <p class="page-sub">监控主机资源、维护全局默认配置与操作审计记录</p>
+        <p class="page-sub">监控主机资源、管理托管 CLI 版本库、全局默认参数与审计记录</p>
       </div>
     </div>
     <div class="grid-4">
@@ -3314,6 +3694,102 @@ async function viewAdminSettings(main) {
       <div class="stat-card"><div class="stat-label">数据盘剩余</div><div class="stat-value mono">${w.disk_data ? fmtBytes(w.disk_data.free) : "-"}</div></div>
       <div class="stat-card"><div class="stat-label">活跃用户 / 路由</div><div class="stat-value mono">${sys.counts?.users_active ?? 0} / ${sys.counts?.routes_enabled ?? 0}</div></div>
     </div>
+
+    <div class="card">
+      <div class="row-between" style="margin-bottom:14px">
+        <div>
+          <div class="row">
+            <h3 style="margin:0">Antigravity CLI 版本库</h3>
+            ${up.platform ? `<span class="badge mono">${esc(up.platform)}</span>` : ""}
+            ${agyVer.default_version ? `<span class="badge badge-success">默认 v${esc(agyVer.default_version)}</span>` : `<span class="badge badge-warning">未配置默认种子</span>`}
+            ${
+              up.latest_version
+                ? up.update_available
+                  ? `<span class="badge badge-warning">官方新版 v${esc(up.latest_version)}</span>`
+                  : `<span class="badge badge-info">官方最新 v${esc(up.latest_version)}</span>`
+                : ""
+            }
+          </div>
+        </div>
+        <div class="row">
+          <button class="btn btn-sm" id="adm-agy-check">检查更新</button>
+          ${cachedVers.length > 0 || agyVer.default_version ? `<button class="btn btn-sm" id="adm-agy-chg">更新日志</button>` : ""}
+          <button class="btn btn-sm" id="adm-agy-rollout">批量同步用户</button>
+          <button class="btn btn-sm btn-primary" id="adm-agy-pull">${
+            up.latest_version && !up.cached ? `拉取 v${esc(up.latest_version)}` : "拉取官方最新版"
+          }</button>
+        </div>
+      </div>
+
+      ${
+        cachedVers.length === 0
+          ? `<div class="empty-state" style="padding:22px 12px">
+               <div class="empty-state-title">本地版本库为空</div>
+               <div class="small">点击右上角「拉取官方最新版」下载并缓存 CLI 二进制。</div>
+             </div>`
+          : `<div class="table-wrap" style="margin-bottom:${userVers.length ? "14px" : "0"}">
+               <table>
+                 <thead><tr><th>版本</th><th>状态</th><th>体积</th><th>来源</th><th>入库时间</th><th>操作</th></tr></thead>
+                 <tbody>
+                   ${cachedVers
+                     .map(
+                       (v) => `
+                     <tr>
+                       <td class="mono" style="font-weight:700">v${esc(v.version)}</td>
+                       <td>
+                         <div class="row" style="gap:6px">
+                           ${v.is_default ? '<span class="badge badge-success">平台默认</span>' : '<span class="badge">历史缓存</span>'}
+                           ${up.latest_version === v.version ? '<span class="badge badge-info">官方最新</span>' : ""}
+                         </div>
+                       </td>
+                       <td class="mono small tabular">${esc(fmtBytes(v.size))}</td>
+                       <td class="small muted">${v.source === "upstream" ? "官方拉取" : "初始种子"}</td>
+                       <td class="small muted">${esc(fmtTime(v.installed_at))}</td>
+                       <td>
+                         <div class="row">
+                           ${
+                             !v.is_default
+                               ? `<button class="btn btn-xs btn-primary" data-ver-def="${esc(v.version)}">设为默认</button>`
+                               : ""
+                           }
+                           <button class="btn btn-xs" data-ver-push="${esc(v.version)}">推送给用户</button>
+                           ${
+                             !v.is_default
+                               ? `<button class="btn btn-xs btn-danger-outline" data-ver-del="${esc(v.version)}">删除</button>`
+                               : ""
+                           }
+                         </div>
+                       </td>
+                     </tr>`
+                     )
+                     .join("")}
+                 </tbody>
+               </table>
+             </div>`
+      }
+
+      ${
+        userVers.length > 0
+          ? `
+        <div>
+          <div class="small muted" style="margin-bottom:6px;font-weight:600">各用户当前安装状态</div>
+          <div class="chip-list">
+            ${userVers
+              .map(
+                (u) =>
+                  `<span class="chip">${esc(u.username)} · ${
+                    u.installed
+                      ? `v${esc(u.version || "?")}${u.auto_update ? "" : " (锁定)"}`
+                      : "未安装"
+                  }</span>`
+              )
+              .join("")}
+          </div>
+        </div>`
+          : ""
+      }
+    </div>
+
     <div class="card">
       <h3>全局默认参数</h3>
       <div class="field" style="max-width:240px">
@@ -3375,6 +3851,102 @@ async function viewAdminSettings(main) {
       </div>
     </div>
   `;
+
+  document.getElementById("adm-agy-check").onclick = async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    btn.textContent = "检查中…";
+    try {
+      await viewAdminSettings(main, { forceCheck: true });
+      toast("已刷新官方版本信息");
+    } catch (err) {
+      toast(err.message, "err");
+      btn.disabled = false;
+      btn.textContent = "检查更新";
+    }
+  };
+
+  const admChgBtn = document.getElementById("adm-agy-chg");
+  if (admChgBtn) {
+    admChgBtn.onclick = () =>
+      openAgyChangelogModal({
+        endpoint: "/api/admin/agy/changelog?limit=12",
+        currentVersion: agyVer.default_version || "",
+        latestVersion: up.latest_version || "",
+      });
+  }
+
+  document.getElementById("adm-agy-rollout").onclick = () =>
+    openAgyRolloutModal({ agyVer, onDone: () => viewAdminSettings(main) });
+
+  document.getElementById("adm-agy-pull").onclick = async () => {
+    const { confirmed, extra: setDefault } = await confirmModal({
+      title: "拉取官方最新 CLI 版本",
+      message: up.latest_version
+        ? `即将下载并校验 Antigravity CLI v${up.latest_version} 至宿主机版本库。`
+        : "即将查询官方清单并拉取最新版 Antigravity CLI 至宿主机版本库。",
+      confirmText: "开始拉取",
+      extraCheckLabel: "拉取完成后设为平台默认版本",
+      extraCheckDefault: true,
+    });
+    if (!confirmed) return;
+    try {
+      const res = await api("/api/admin/agy/versions/pull", {
+        method: "POST",
+        body: { set_default: setDefault },
+      });
+      openJobModal(res.job_id, "拉取官方 Antigravity CLI", () => viewAdminSettings(main));
+    } catch (err) {
+      toast(err.message, "err");
+    }
+  };
+
+  main.querySelectorAll("[data-ver-def]").forEach((btn) => {
+    btn.onclick = async () => {
+      const ver = btn.dataset.verDef;
+      btn.disabled = true;
+      try {
+        await api("/api/admin/agy/versions/default", {
+          method: "POST",
+          body: { version: ver },
+        });
+        toast(`已将 v${ver} 设为平台默认版本`);
+        await viewAdminSettings(main);
+      } catch (err) {
+        toast(err.message, "err");
+        btn.disabled = false;
+      }
+    };
+  });
+
+  main.querySelectorAll("[data-ver-push]").forEach((btn) => {
+    btn.onclick = () =>
+      openAgyRolloutModal({
+        agyVer,
+        prefillVersion: btn.dataset.verPush,
+        onDone: () => viewAdminSettings(main),
+      });
+  });
+
+  main.querySelectorAll("[data-ver-del]").forEach((btn) => {
+    btn.onclick = async () => {
+      const ver = btn.dataset.verDel;
+      const { confirmed } = await confirmModal({
+        title: `删除缓存版本 v${ver}`,
+        message: `确认从宿主机版本库移除 v${ver}？已安装该版本的用户不受影响。`,
+        confirmText: "删除缓存",
+        danger: true,
+      });
+      if (!confirmed) return;
+      try {
+        await api(`/api/admin/agy/versions/${encodeURIComponent(ver)}`, { method: "DELETE" });
+        toast(`已删除缓存版本 v${ver}`);
+        await viewAdminSettings(main);
+      } catch (err) {
+        toast(err.message, "err");
+      }
+    };
+  });
 
   document.getElementById("gs-save").onclick = async () => {
     try {

@@ -7,11 +7,12 @@ import json
 import sqlite3
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel
 
 from shared.validators import (
     ValidationError,
+    validate_agy_version,
     validate_instance_name,
     validate_json_object,
 )
@@ -34,6 +35,12 @@ router = APIRouter(prefix="/api/users/{target}/agy", tags=["agy"])
 
 class InstallAgyRequest(BaseModel):
     overwrite: bool = False
+    version: str = ""
+    pin_version: bool | None = None
+
+
+class AutoUpdateRequest(BaseModel):
+    enabled: bool
 
 
 class WriteSettingsRequest(BaseModel):
@@ -69,12 +76,19 @@ def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any
 
 @router.get("")
 def get_agy_status(
+    check_upstream: bool = Query(False),
+    force_check: bool = Query(False),
     user: sqlite3.Row = Depends(resolve_target_user),
     conn: sqlite3.Connection = Depends(get_db),
     worker: WorkerClient = Depends(get_worker),
 ) -> dict[str, Any]:
+    params: dict[str, Any] = {"username": str(user["username"])}
+    if check_upstream:
+        params["check_upstream"] = True
+    if force_check:
+        params["force_check"] = True
     try:
-        info = worker.call("agy.status", {"username": str(user["username"])}, timeout=30.0)
+        info = worker.call("agy.status", params, timeout=30.0)
     except WorkerError as exc:
         return {
             "username": user["username"],
@@ -101,10 +115,20 @@ async def install_agy(
     conn: sqlite3.Connection = Depends(get_db),
     worker: WorkerClient = Depends(get_worker),
 ) -> dict[str, Any]:
+    if user["status"] == "suspended":
+        raise HTTPException(status_code=400, detail="当前账号已冻结，无法安装或切换 CLI 版本")
+
+    req_ver = ""
+    if payload.version and payload.version.strip():
+        try:
+            req_ver = validate_agy_version(payload.version, allow_latest=True)
+        except ValidationError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     active_job = conn.execute(
         """
         SELECT id FROM jobs
-        WHERE target_user_id = ? AND action = 'agy.install'
+        WHERE target_user_id = ? AND action IN ('agy.install', 'agy.upgrade')
           AND status IN ('queued', 'running')
         LIMIT 1
         """,
@@ -113,15 +137,17 @@ async def install_agy(
     if active_job:
         raise HTTPException(
             status_code=409,
-            detail=f"agy-cli installation already in progress (job {active_job['id']})",
+            detail=f"agy-cli version task already in progress (job {active_job['id']})",
         )
 
     username = str(user["username"])
     user_id = int(user["id"])
-    overwrite = bool(payload.overwrite)
+    overwrite = bool(payload.overwrite or req_ver)
+    pin_version = payload.pin_version
+    job_action = "agy.upgrade" if req_ver else "agy.install"
     job_id = create_job(
         conn,
-        action="agy.install",
+        action=job_action,
         target_user_id=user_id,
         actor_user_id=int(auth.user["id"]),
     )
@@ -133,19 +159,29 @@ async def install_agy(
         conn,
         actor_user_id=int(auth.user["id"]),
         actor_username=str(auth.user["username"]),
-        action="agy.install",
+        action=job_action,
         target=username,
-        detail={"overwrite": overwrite, "job_id": job_id},
+        detail={
+            "overwrite": overwrite,
+            "version": req_ver or "default",
+            "pin_version": pin_version,
+            "job_id": job_id,
+        },
         ip_address=get_client_ip(request),
     )
     conn.commit()
 
+    worker_params: dict[str, Any] = {
+        "username": username,
+        "overwrite": overwrite,
+    }
+    if req_ver:
+        worker_params["version"] = req_ver
+    if pin_version is not None:
+        worker_params["pin_version"] = pin_version
+
     def _work() -> dict[str, Any]:
-        return worker.call(
-            "agy.install",
-            {"username": username, "overwrite": overwrite},
-            timeout=180.0,
-        )
+        return worker.call("agy.install", worker_params, timeout=300.0)
 
     def _on_success(c: sqlite3.Connection, res: dict[str, Any]) -> None:
         st = str(res.get("status") or "ready")
@@ -426,3 +462,52 @@ async def agy_remote_control(
     )
     conn.commit()
     return res
+
+
+@router.put("/auto-update")
+async def set_agy_auto_update(
+    payload: AutoUpdateRequest,
+    request: Request,
+    auth: AuthContext = Depends(get_current_auth),
+    user: sqlite3.Row = Depends(resolve_target_user),
+    conn: sqlite3.Connection = Depends(get_db),
+    worker: WorkerClient = Depends(get_worker),
+) -> dict[str, Any]:
+    if user["status"] == "suspended":
+        raise HTTPException(status_code=400, detail="当前账号已冻结")
+    try:
+        res = await worker.acall(
+            "agy.set_auto_update",
+            {"username": str(user["username"]), "enabled": bool(payload.enabled)},
+            timeout=60.0,
+        )
+    except WorkerError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    record_audit(
+        conn,
+        actor_user_id=int(auth.user["id"]),
+        actor_username=str(auth.user["username"]),
+        action="agy.auto_update",
+        target=str(user["username"]),
+        detail={"enabled": bool(payload.enabled)},
+        ip_address=get_client_ip(request),
+    )
+    conn.commit()
+    return res
+
+
+@router.get("/changelog")
+async def get_agy_changelog(
+    limit: int = Query(10, ge=1, le=30),
+    user: sqlite3.Row = Depends(resolve_target_user),
+    worker: WorkerClient = Depends(get_worker),
+) -> dict[str, Any]:
+    try:
+        return await worker.acall(
+            "agy.changelog",
+            {"username": str(user["username"]), "limit": limit},
+            timeout=20.0,
+        )
+    except WorkerError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc

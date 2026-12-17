@@ -5,7 +5,7 @@ import pytest
 
 from shared.validators import ValidationError
 from worker.config import WorkerConfig
-from worker import handlers_docker, handlers_nginx, handlers_ssh, handlers_user
+from worker import handlers_agy, handlers_docker, handlers_nginx, handlers_ssh, handlers_user
 
 
 def _make_cfg(tmp_path, runner=None):
@@ -441,3 +441,151 @@ def test_docker_containers_images_networks_handlers(tmp_path, monkeypatch):
         handlers_docker.remove_network(cfg, "alice", "bridge")
     with pytest.raises(ValidationError, match="reserved"):
         handlers_docker.create_network(cfg, {"username": "alice", "name": "host"})
+
+
+def test_agy_version_catalog_pull_switch_and_lock(tmp_path, monkeypatch):
+    import hashlib
+    import io
+    import json
+    import tarfile
+    import urllib.request
+    from types import SimpleNamespace
+
+    assets_dir = tmp_path / "assets"
+    assets_dir.mkdir(parents=True)
+    seed_bin = assets_dir / "agy"
+    seed_bin.write_bytes(b"FAKE-AGY-1.5.31")
+    seed_bin.chmod(0o755)
+
+    home_alice = tmp_path / "home" / "alice"
+    home_alice.mkdir(parents=True)
+    fake_pw = SimpleNamespace(
+        pw_name="alice",
+        pw_uid=2001,
+        pw_gid=2001,
+        pw_dir=str(home_alice),
+    )
+    monkeypatch.setattr("pwd.getpwnam", lambda u: fake_pw)
+
+    def fake_runner(argv, **kw):
+        # Simulate cp --reflink=auto
+        if os.path.basename(argv[0]) == "cp":
+            src, dst = argv[-2], argv[-1]
+            with open(src, "rb") as fsrc, open(dst, "wb") as fdst:
+                fdst.write(fsrc.read())
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        # Simulate --version based on binary content
+        if "--version" in argv:
+            idx = argv.index("--version")
+            bpath = argv[idx - 1]
+            data = open(bpath, "rb").read()
+            ver = "1.5.32" if b"1.5.32" in data else "1.5.31"
+            return subprocess.CompletedProcess(argv, 0, ver + "\n", "")
+        if "changelog" in argv:
+            sample = "1.5.32:\n· Improved Remote Control.\n\n1.5.31:\n· Bug fixes.\n"
+            return subprocess.CompletedProcess(argv, 0, sample, "")
+        if "login" in argv and "--status" in argv:
+            return subprocess.CompletedProcess(argv, 1, "", "not signed in")
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    cfg = WorkerConfig(
+        socket_path=str(tmp_path / "worker.sock"),
+        worker_token="test-token-0123456789abcdef",
+        base_home=str(tmp_path / "home"),
+        agy_seed_bin=str(seed_bin),
+        agy_versions_dir=str(assets_dir / "agy-versions"),
+        agy_manifest_base_url="https://updater.example.test",
+        cmd_runner=fake_runner,
+        chown_fn=lambda path, uid, gid: None,
+    )
+
+    # Clear module caches for isolated test run
+    handlers_agy._BIN_VERSION_CACHE.clear()
+    handlers_agy._UPSTREAM_CACHE.clear()
+
+    # Initial seed 1.5.31 is automatically cataloged
+    cat0 = handlers_agy.agy_versions_list(cfg, check_upstream=False)
+    assert cat0["default_version"] == "1.5.31"
+    assert [v["version"] for v in cat0["versions"]] == ["1.5.31"]
+
+    # Build real tar.gz archive for upstream 1.5.32
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+        payload = b"FAKE-AGY-1.5.32-BINARY"
+        ti = tarfile.TarInfo(name="antigravity")
+        ti.size = len(payload)
+        ti.mode = 0o755
+        tf.addfile(ti, io.BytesIO(payload))
+    tgz_bytes = buf.getvalue()
+    good_sha = hashlib.sha512(tgz_bytes).hexdigest()
+
+    state_http = {"sha512": "0" * 128}
+
+    class _FakeResp:
+        def __init__(self, raw: bytes):
+            self._io = io.BytesIO(raw)
+
+        def read(self, n: int = -1) -> bytes:
+            return self._io.read(n)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    def fake_urlopen(req, timeout=10.0):
+        url = req.full_url if hasattr(req, "full_url") else str(req)
+        if "/manifests/" in url:
+            body = json.dumps(
+                {
+                    "version": "1.5.32",
+                    "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.32/cli.tar.gz",
+                    "sha512": state_http["sha512"],
+                }
+            ).encode()
+            return _FakeResp(body)
+        return _FakeResp(tgz_bytes)
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+
+    # Checksum mismatch aborts cleanly without polluting cache
+    with pytest.raises(RuntimeError, match="SHA-512"):
+        handlers_agy.agy_versions_pull(cfg, set_default=True)
+    assert not (assets_dir / "agy-versions" / "1.5.32").exists()
+
+    # Valid checksum pulls 1.5.32 and promotes to default while preserving 1.5.31
+    state_http["sha512"] = good_sha
+    pulled = handlers_agy.agy_versions_pull(cfg, set_default=True)
+    assert pulled["pulled_version"] == "1.5.32"
+    assert pulled["default_version"] == "1.5.32"
+    assert [v["version"] for v in pulled["versions"]] == ["1.5.32", "1.5.31"]
+
+    # Install pinned older version 1.5.31 for alice
+    inst = handlers_agy.agy_install(
+        cfg, "alice", overwrite=True, version="1.5.31", pin_version=True
+    )
+    assert inst["version"] == "1.5.31"
+    assert inst["auto_update"] is False
+    assert inst["update_available"] is True
+    assert 'AGY_CLI_DISABLE_AUTO_UPDATE="1"' in (home_alice / ".bashrc").read_text()
+
+    # Re-enable auto-update and upgrade alice to latest (1.5.32)
+    st_au = handlers_agy.agy_set_auto_update(cfg, "alice", True)
+    assert st_au["auto_update"] is True
+    assert "AGY_CLI_DISABLE_AUTO_UPDATE" not in (home_alice / ".bashrc").read_text()
+
+    up_alice = handlers_agy.agy_install(cfg, "alice", overwrite=True, version="latest")
+    assert up_alice["version"] == "1.5.32"
+    assert up_alice["update_available"] is False
+
+    # Changelog parsing
+    chg = handlers_agy.agy_changelog(cfg, "alice", limit=5)
+    assert [e["version"] for e in chg["entries"]] == ["1.5.32", "1.5.31"]
+
+    # Cannot delete active default version; can delete after switching default
+    with pytest.raises(ValidationError):
+        handlers_agy.agy_versions_remove(cfg, "1.5.32")
+    handlers_agy.agy_versions_set_default(cfg, "1.5.31")
+    after_rm = handlers_agy.agy_versions_remove(cfg, "1.5.32")
+    assert [v["version"] for v in after_rm["versions"]] == ["1.5.31"]

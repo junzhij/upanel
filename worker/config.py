@@ -77,6 +77,10 @@ class WorkerConfig:
     letsencrypt_dir: str = "/etc/letsencrypt"
     certbot_webroot: str = "/var/www/certbot"
     agy_seed_bin: str = "/opt/upanel/assets/agy"
+    agy_versions_dir: str = ""
+    agy_manifest_base_url: str = (
+        "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app"
+    )
     portal_upstream: str = "127.0.0.1:18000"
     linger_dir: str = "/var/lib/systemd/linger"
     protected_users: frozenset[str] = field(default_factory=lambda: frozenset({"root"}))
@@ -112,6 +116,11 @@ class WorkerConfig:
             letsencrypt_dir=os.environ.get("UPANEL_LETSENCRYPT_DIR", "/etc/letsencrypt"),
             certbot_webroot=os.environ.get("UPANEL_CERTBOT_WEBROOT", "/var/www/certbot"),
             agy_seed_bin=os.environ.get("UPANEL_AGY_SEED_BIN", "/opt/upanel/assets/agy"),
+            agy_versions_dir=os.environ.get("UPANEL_AGY_VERSIONS_DIR", ""),
+            agy_manifest_base_url=os.environ.get(
+                "UPANEL_AGY_MANIFEST_URL",
+                "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app",
+            ),
             portal_upstream=os.environ.get("UPANEL_PORTAL_UPSTREAM", "127.0.0.1:18000"),
             protected_users=frozenset(protected),
         )

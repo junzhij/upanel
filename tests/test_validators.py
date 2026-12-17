@@ -4,6 +4,8 @@ import pytest
 from shared.validators import (
     ValidationError,
     is_subdomain_or_equal,
+    parse_agy_version_key,
+    validate_agy_version,
     validate_client_max_body,
     validate_container_env,
     validate_container_ports,
@@ -212,3 +214,19 @@ def test_docker_resource_validators():
         validate_subnet_cidr("not-a-subnet")
     with pytest.raises(ValidationError):
         validate_ip_addr("999.0.0.1")
+
+
+def test_agy_version_validators():
+    assert validate_agy_version("1.5.32") == "1.5.32"
+    assert validate_agy_version("v1.5.31") == "1.5.31"
+    assert validate_agy_version("2.0.0-rc.1") == "2.0.0-rc.1"
+    assert validate_agy_version("latest", allow_latest=True) == "latest"
+
+    with pytest.raises(ValidationError):
+        validate_agy_version("latest", allow_latest=False)
+    for bad in ["", "1.5", "../1.5.31", "1.5.31/agy", "1.5.31;id", "v"]:
+        with pytest.raises(ValidationError):
+            validate_agy_version(bad)
+
+    ordered = ["1.5.9-rc1", "1.5.9", "1.5.31", "1.5.32", "2.0.0"]
+    assert sorted(reversed(ordered), key=parse_agy_version_key) == ordered

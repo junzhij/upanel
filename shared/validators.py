@@ -91,6 +91,7 @@ DOCKER_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$")
 DOCKER_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 DOCKER_IMAGE_REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/@:-]{0,254}$")
 ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
+AGY_VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9._-]+)?$")
 
 
 class ValidationError(ValueError):
@@ -375,6 +376,36 @@ def validate_instance_name(name: Any) -> str:
             "Instance name must be 1-64 characters using only letters, digits, '.', '_' or '-'"
         )
     return cleaned
+
+
+def validate_agy_version(value: Any, *, allow_latest: bool = False) -> str:
+    if not isinstance(value, str):
+        raise ValidationError("Version must be a string")
+    cleaned = value.strip()
+    if allow_latest and cleaned.lower() == "latest":
+        return "latest"
+    if cleaned.startswith(("v", "V")) and len(cleaned) > 1 and cleaned[1].isdigit():
+        cleaned = cleaned[1:]
+    if not cleaned or len(cleaned) > 64 or ".." in cleaned or not AGY_VERSION_RE.fullmatch(cleaned):
+        raise ValidationError("Invalid agy-cli version string (expected e.g. 1.5.32)")
+    return cleaned
+
+
+def parse_agy_version_key(version: str) -> tuple[int, int, int, int, str]:
+    """Return a comparable sort key for semver strings (stable > prerelease)."""
+    cleaned = version.strip().lstrip("vV")
+    core, sep, suffix = cleaned.partition("-")
+    parts = core.split(".")
+    nums: list[int] = []
+    for p in parts[:3]:
+        try:
+            nums.append(int(p))
+        except ValueError:
+            nums.append(0)
+    while len(nums) < 3:
+        nums.append(0)
+    is_stable = 0 if sep else 1
+    return (nums[0], nums[1], nums[2], is_stable, suffix)
 
 
 def validate_docker_name(value: Any, *, label: str = "Name", required: bool = True) -> str:

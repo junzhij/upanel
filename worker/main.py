@@ -200,11 +200,44 @@ def dispatch_request(cfg: WorkerConfig, req: dict[str, Any]) -> dict[str, Any]:
         elif action == "docker.networks.prune":
             result = handlers_docker.prune_networks(cfg, params.get("username"))
         elif action == "agy.status":
-            result = handlers_agy.agy_status(cfg, params.get("username"))
-        elif action == "agy.install":
-            result = handlers_agy.agy_install(
-                cfg, params.get("username"), overwrite=bool(params.get("overwrite", False))
+            result = handlers_agy.agy_status(
+                cfg,
+                params.get("username"),
+                check_upstream=bool(params.get("check_upstream", False)),
+                force_check=bool(params.get("force_check", False)),
             )
+        elif action == "agy.install":
+            pin_raw = params.get("pin_version")
+            result = handlers_agy.agy_install(
+                cfg,
+                params.get("username"),
+                overwrite=bool(params.get("overwrite", False)),
+                version=params.get("version", ""),
+                pin_version=bool(pin_raw) if pin_raw is not None else None,
+            )
+        elif action == "agy.set_auto_update":
+            result = handlers_agy.agy_set_auto_update(
+                cfg, params.get("username"), params.get("enabled", True)
+            )
+        elif action == "agy.changelog":
+            result = handlers_agy.agy_changelog(
+                cfg, params.get("username"), limit=params.get("limit", 12)
+            )
+        elif action == "agy.versions.list":
+            result = handlers_agy.agy_versions_list(
+                cfg,
+                check_upstream=bool(params.get("check_upstream", False)),
+                force_check=bool(params.get("force_check", False)),
+                usernames=params.get("usernames"),
+            )
+        elif action == "agy.versions.pull":
+            result = handlers_agy.agy_versions_pull(
+                cfg, set_default=bool(params.get("set_default", True))
+            )
+        elif action == "agy.versions.set_default":
+            result = handlers_agy.agy_versions_set_default(cfg, params.get("version"))
+        elif action == "agy.versions.remove":
+            result = handlers_agy.agy_versions_remove(cfg, params.get("version"))
         elif action == "agy.read_settings":
             result = handlers_agy.agy_read_settings(cfg, params.get("username"))
         elif action == "agy.write_settings":

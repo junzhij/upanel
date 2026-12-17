@@ -21,6 +21,11 @@ class MockWorker:
         self.routes: dict[int, dict[str, Any]] = {}
         self.agy_settings: dict[str, dict[str, Any]] = {}
         self.agy_installed: set[str] = set()
+        self.agy_user_versions: dict[str, str] = {}
+        self.agy_auto_update: dict[str, bool] = {}
+        self.agy_cached_versions: list[str] = ["1.5.31"]
+        self.agy_default_version: str = "1.5.31"
+        self.agy_upstream_version: str = "1.5.32"
         self.docker_ready: set[str] = set()
         self.containers: dict[str, list[dict[str, Any]]] = {}
         self.images: dict[str, list[dict[str, Any]]] = {}
@@ -242,20 +247,34 @@ class MockWorker:
         if action == "docker.networks.prune":
             return {"pruned": True, "log": ""}
         if action == "agy.status":
-            inst = p["username"] in self.agy_installed
-            logged = p["username"] in getattr(self, "agy_logged_in", set())
-            rc_on = p["username"] in getattr(self, "agy_rc_active", set())
+            from shared.validators import parse_agy_version_key
+            uname = p["username"]
+            inst = uname in self.agy_installed
+            logged = uname in getattr(self, "agy_logged_in", set())
+            rc_on = uname in getattr(self, "agy_rc_active", set())
+            uver = self.agy_user_versions.get(uname, self.agy_default_version) if inst else ""
+            best = max([self.agy_upstream_version, *self.agy_cached_versions], key=parse_agy_version_key)
             return {
-                "username": p["username"],
+                "username": uname,
                 "status": "ready" if inst else "not_installed",
                 "installed": inst,
-                "version": "1.5.31" if inst else "",
+                "version": uver,
+                "default_version": self.agy_default_version,
+                "latest_version": best,
+                "upstream_version": self.agy_upstream_version,
+                "available_versions": sorted(
+                    self.agy_cached_versions, key=parse_agy_version_key, reverse=True
+                ),
+                "update_available": bool(
+                    inst and uver and parse_agy_version_key(best) > parse_agy_version_key(uver)
+                ),
+                "auto_update": self.agy_auto_update.get(uname, True),
                 "logged_in": logged,
-                "account_info": f"Signed in as {p['username']}@example.com" if logged else "",
+                "account_info": f"Signed in as {uname}@example.com" if logged else "",
                 "remote_control": {
                     "status": "active" if rc_on else "inactive",
                     "active": rc_on,
-                    "instance_name": f"{p['username']}-box" if rc_on else "",
+                    "instance_name": f"{uname}-box" if rc_on else "",
                     "url": "https://antigravity.google.com",
                 },
             }
@@ -281,8 +300,101 @@ class MockWorker:
                 getattr(self, "agy_rc_active", set()).discard(p["username"])
             return self.call("agy.status", {"username": p["username"]})
         if action == "agy.install":
-            self.agy_installed.add(p["username"])
-            return {"username": p["username"], "status": "ready", "log": "Installed"}
+            uname = p["username"]
+            req_ver = p.get("version") or ""
+            if req_ver == "latest":
+                if self.agy_upstream_version not in self.agy_cached_versions:
+                    self.agy_cached_versions.append(self.agy_upstream_version)
+                chosen = self.agy_upstream_version
+            elif req_ver:
+                from web.app.worker_client import WorkerError
+                if req_ver not in self.agy_cached_versions and req_ver != self.agy_upstream_version:
+                    raise WorkerError(f"Version {req_ver} not cached")
+                if req_ver not in self.agy_cached_versions:
+                    self.agy_cached_versions.append(req_ver)
+                chosen = req_ver
+            else:
+                chosen = self.agy_default_version
+            if uname not in self.agy_installed or p.get("overwrite"):
+                self.agy_user_versions[uname] = chosen
+            self.agy_installed.add(uname)
+            if p.get("pin_version") is not None:
+                self.agy_auto_update[uname] = not bool(p["pin_version"])
+            st = self.call("agy.status", {"username": uname})
+            st["log"] = f"Installed {self.agy_user_versions[uname]}"
+            return st
+        if action == "agy.set_auto_update":
+            self.agy_auto_update[p["username"]] = bool(p.get("enabled", True))
+            return self.call("agy.status", {"username": p["username"]})
+        if action == "agy.changelog":
+            return {
+                "entries": [
+                    {"version": "1.5.32", "notes": "· Remote Control improvements"},
+                    {"version": "1.5.31", "notes": "· Stability fixes"},
+                ]
+            }
+        if action == "agy.versions.list":
+            from shared.validators import parse_agy_version_key
+            ordered = sorted(self.agy_cached_versions, key=parse_agy_version_key, reverse=True)
+            uvers = []
+            for u in p.get("usernames") or []:
+                inst = u in self.agy_installed
+                uvers.append(
+                    {
+                        "username": u,
+                        "installed": inst,
+                        "version": self.agy_user_versions.get(u, self.agy_default_version) if inst else "",
+                        "auto_update": self.agy_auto_update.get(u, True),
+                    }
+                )
+            return {
+                "default_version": self.agy_default_version,
+                "seed_present": True,
+                "versions": [
+                    {
+                        "version": v,
+                        "is_default": v == self.agy_default_version,
+                        "size": 331_633_640,
+                        "source": "upstream" if v == "1.5.32" else "seed",
+                        "installed_at": "2026-12-17T00:00:00+00:00",
+                    }
+                    for v in ordered
+                ],
+                "upstream": {
+                    "ok": True,
+                    "platform": "linux_arm64",
+                    "latest_version": self.agy_upstream_version,
+                    "cached": self.agy_upstream_version in self.agy_cached_versions,
+                    "update_available": parse_agy_version_key(self.agy_upstream_version)
+                    > parse_agy_version_key(self.agy_default_version),
+                    "checked_at": "2026-12-17T00:00:00+00:00",
+                    "error": "",
+                },
+                "user_versions": uvers,
+            }
+        if action == "agy.versions.pull":
+            if self.agy_upstream_version not in self.agy_cached_versions:
+                self.agy_cached_versions.append(self.agy_upstream_version)
+            if p.get("set_default", True):
+                self.agy_default_version = self.agy_upstream_version
+            res = self.call("agy.versions.list", {})
+            res["pulled_version"] = self.agy_upstream_version
+            res["log"] = f"Pulled {self.agy_upstream_version}"
+            return res
+        if action == "agy.versions.set_default":
+            from web.app.worker_client import WorkerError
+            ver = p["version"]
+            if ver not in self.agy_cached_versions:
+                raise WorkerError("Version not cached")
+            self.agy_default_version = ver
+            return self.call("agy.versions.list", {})
+        if action == "agy.versions.remove":
+            from web.app.worker_client import WorkerError
+            ver = p["version"]
+            if ver == self.agy_default_version:
+                raise WorkerError("Cannot remove active default version")
+            self.agy_cached_versions = [v for v in self.agy_cached_versions if v != ver]
+            return self.call("agy.versions.list", {})
         if action == "agy.read_settings":
             obj = self.agy_settings.get(p["username"], {})
             import json
@@ -767,3 +879,114 @@ def test_docker_resources_management_flow(env):
         == 200
     )
     assert alice.get("/api/users/me/docker/images").json()["images"] == []
+
+
+def test_agy_version_management_and_rollout_flow(env):
+    app, _worker, _settings = env
+    admin, ah = _login(app, "opsadmin", "AdminPass123!")
+
+    # Provision and activate alice
+    cr = admin.post("/api/admin/users", headers=ah, json={"username": "alice"}).json()
+    alice = TestClient(app)
+    act = alice.post(
+        "/api/auth/activate",
+        json={"token": cr["activation_token"], "password": "AlicePassword99!"},
+    )
+    assert act.status_code == 200
+    alh = {"X-CSRF-Token": act.json()["csrf_token"]}
+
+    # Regular user cannot access admin version catalog
+    assert alice.get("/api/admin/agy/versions").status_code == 403
+
+    # Admin inspects host version catalog (1.5.31 default, 1.5.32 upstream update available)
+    cat = admin.get("/api/admin/agy/versions?check_upstream=true").json()
+    assert cat["default_version"] == "1.5.31"
+    assert cat["upstream"]["latest_version"] == "1.5.32"
+    assert cat["upstream"]["update_available"] is True
+
+    # Alice installs default 1.5.31 with version lock enabled
+    ij = alice.post(
+        "/api/users/me/agy/install",
+        headers=alh,
+        json={"overwrite": True, "version": "1.5.31", "pin_version": True},
+    )
+    assert ij.status_code == 200, ij.text
+    for _ in range(30):
+        jr = alice.get(f"/api/jobs/{ij.json()['job_id']}").json()["job"]
+        if jr["status"] in ("succeeded", "failed"):
+            break
+        time.sleep(0.05)
+    assert jr["status"] == "succeeded", jr
+
+    st1 = alice.get("/api/users/me/agy?check_upstream=true").json()
+    assert st1["version"] == "1.5.31"
+    assert st1["auto_update"] is False
+    assert st1["update_available"] is True
+
+    # Toggle auto_update back on and read changelog
+    au = alice.put("/api/users/me/agy/auto-update", headers=alh, json={"enabled": True})
+    assert au.status_code == 200 and au.json()["auto_update"] is True
+    chg = alice.get("/api/users/me/agy/changelog?limit=5")
+    assert chg.status_code == 200 and chg.json()["entries"][0]["version"] == "1.5.32"
+
+    # Reject malformed version string
+    assert (
+        alice.post(
+            "/api/users/me/agy/install",
+            headers=alh,
+            json={"version": "../evil"},
+        ).status_code
+        == 400
+    )
+
+    # Alice upgrades to latest (1.5.32)
+    uj = alice.post(
+        "/api/users/me/agy/install",
+        headers=alh,
+        json={"overwrite": True, "version": "latest"},
+    )
+    assert uj.status_code == 200
+    for _ in range(30):
+        jr = alice.get(f"/api/jobs/{uj.json()['job_id']}").json()["job"]
+        if jr["status"] in ("succeeded", "failed"):
+            break
+        time.sleep(0.05)
+    assert jr["status"] == "succeeded", jr
+    st2 = alice.get("/api/users/me/agy").json()
+    assert st2["version"] == "1.5.32"
+    assert st2["update_available"] is False
+
+    # Admin pulls upstream 1.5.32 as default, then switches default back to 1.5.31 and rolls out to installed users
+    pj = admin.post("/api/admin/agy/versions/pull", headers=ah, json={"set_default": True})
+    assert pj.status_code == 200
+    for _ in range(30):
+        jr = admin.get(f"/api/jobs/{pj.json()['job_id']}").json()["job"]
+        if jr["status"] in ("succeeded", "failed"):
+            break
+        time.sleep(0.05)
+    assert jr["status"] == "succeeded", jr
+    assert admin.get("/api/admin/agy/versions").json()["default_version"] == "1.5.32"
+
+    assert (
+        admin.post("/api/admin/agy/versions/default", headers=ah, json={"version": "1.5.31"}).status_code
+        == 200
+    )
+    rj = admin.post(
+        "/api/admin/agy/versions/rollout",
+        headers=ah,
+        json={"version": "1.5.31", "pin_version": True},
+    )
+    assert rj.status_code == 200
+    for _ in range(30):
+        jr = admin.get(f"/api/jobs/{rj.json()['job_id']}").json()["job"]
+        if jr["status"] in ("succeeded", "failed"):
+            break
+        time.sleep(0.05)
+    assert jr["status"] == "succeeded", jr
+    st3 = alice.get("/api/users/me/agy").json()
+    assert st3["version"] == "1.5.31"
+    assert st3["auto_update"] is False
+
+    # Admin deletes non-default cached version 1.5.32 (while deleting active default 1.5.31 fails)
+    assert admin.delete("/api/admin/agy/versions/1.5.31", headers=ah).status_code == 400
+    assert admin.delete("/api/admin/agy/versions/1.5.32", headers=ah).status_code == 200

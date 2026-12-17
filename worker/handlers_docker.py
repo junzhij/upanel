@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import os
 import pwd
+import re
 import time
 from typing import Any
 
 from shared.validators import ValidationError, validate_docker_op, validate_username
 from worker.config import WorkerConfig, atomic_write_text, run_as_user_argv
+
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 _BASHRC_BEGIN = "# >>> upanel rootless docker >>>"
 _BASHRC_END = "# <<< upanel rootless docker <<<"
@@ -112,10 +115,12 @@ def docker_init(cfg: WorkerConfig, username: Any) -> dict[str, Any]:
     def run_step(label: str, argv: list[str], *, env: dict[str, str] | None = None, timeout: float = 120.0) -> None:
         logs.append(f"$ {label}")
         proc = cfg.cmd_runner(argv, timeout=timeout, env=env)
-        if proc.stdout.strip():
-            logs.append(proc.stdout.strip())
-        if proc.stderr.strip():
-            logs.append(proc.stderr.strip())
+        stdout = _ANSI_RE.sub("", proc.stdout or "").strip()
+        stderr = _ANSI_RE.sub("", proc.stderr or "").strip()
+        if stdout:
+            logs.append(stdout)
+        if stderr:
+            logs.append(stderr)
         if proc.returncode != 0:
             raise RuntimeError(f"{label} failed (exit {proc.returncode}):\n" + "\n".join(logs[-20:]))
 
@@ -149,8 +154,8 @@ def docker_init(cfg: WorkerConfig, username: Any) -> dict[str, Any]:
 
     uenv = _user_env(pw)
     run_step(
-        "dockerd-rootless-setuptool.sh install",
-        run_as_user_argv(uname, ["dockerd-rootless-setuptool.sh", "install"], uenv),
+        "dockerd-rootless-setuptool.sh install --force",
+        run_as_user_argv(uname, ["dockerd-rootless-setuptool.sh", "install", "--force"], uenv),
         timeout=180.0,
     )
     _upsert_bashrc(cfg, pw)

@@ -1,0 +1,23 @@
+[Unit]
+Description=upanel privileged host worker (Unix socket IPC)
+After=network-online.target docker.service systemd-logind.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/upanel
+Environment=PYTHONPATH=/opt/upanel
+EnvironmentFile=/etc/upanel/upanel.env
+ExecStart=/usr/bin/python3 -m worker.main
+Restart=on-failure
+RestartSec=2s
+RuntimeDirectory=upanel
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+NoNewPrivileges=no
+PrivateTmp=true
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

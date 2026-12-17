@@ -1,0 +1,240 @@
+"""Privileged host worker listening on a root-owned Unix domain socket.
+
+Pure Python 3 standard library — requires zero third-party packages on the host.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import shutil
+import signal
+import socketserver
+import sys
+import traceback
+from typing import Any
+
+from shared.protocol import (
+    ALLOWED_ACTIONS,
+    ProtocolError,
+    recv_frame,
+    send_frame,
+    verify_token,
+)
+from shared.validators import ValidationError
+from worker.config import WorkerConfig
+from worker import (
+    handlers_agy,
+    handlers_docker,
+    handlers_nginx,
+    handlers_ssh,
+    handlers_user,
+)
+
+VERSION = "0.1.0"
+LOG = logging.getLogger("upanel.worker")
+
+
+def _disk_info(path: str) -> dict[str, int] | None:
+    if not os.path.exists(path):
+        return None
+    usage = shutil.disk_usage(path)
+    return {"total": usage.total, "used": usage.used, "free": usage.free}
+
+
+def _mem_info() -> dict[str, int]:
+    info: dict[str, int] = {}
+    try:
+        with open("/proc/meminfo", "r", encoding="ascii") as fh:
+            for line in fh:
+                parts = line.split()
+                if len(parts) >= 2:
+                    key = parts[0].rstrip(":")
+                    if key in ("MemTotal", "MemAvailable"):
+                        info[key] = int(parts[1]) * 1024
+    except OSError:
+        pass
+    return info
+
+
+def _handle_ping(cfg: WorkerConfig) -> dict[str, Any]:
+    nginx_running = False
+    try:
+        proc = cfg.cmd_runner(
+            ["docker", "inspect", "-f", "{{.State.Running}}", cfg.nginx_container],
+            timeout=5.0,
+        )
+        nginx_running = proc.returncode == 0 and proc.stdout.strip() == "true"
+    except Exception:
+        nginx_running = False
+    return {
+        "version": VERSION,
+        "disk_root": _disk_info("/"),
+        "disk_data": _disk_info(os.path.dirname(cfg.base_home.rstrip("/")) or "/"),
+        "memory": _mem_info(),
+        "nginx_running": nginx_running,
+        "agy_seed_present": os.path.isfile(cfg.agy_seed_bin),
+    }
+
+
+def dispatch_request(cfg: WorkerConfig, req: dict[str, Any]) -> dict[str, Any]:
+    req_id = str(req.get("id", ""))
+    if not verify_token(req.get("token"), cfg.worker_token):
+        return {"id": req_id, "ok": False, "result": None, "error": "Unauthorized"}
+
+    action = req.get("action")
+    if not isinstance(action, str) or action not in ALLOWED_ACTIONS:
+        return {"id": req_id, "ok": False, "result": None, "error": "Unknown action"}
+
+    params = req.get("params") or {}
+    if not isinstance(params, dict):
+        return {"id": req_id, "ok": False, "result": None, "error": "params must be an object"}
+
+    try:
+        result: Any
+        if action == "ping":
+            result = _handle_ping(cfg)
+        elif action == "user.create":
+            result = handlers_user.create_user(cfg, params.get("username"), params.get("home_dir"))
+        elif action == "user.inspect_existing":
+            result = handlers_user.inspect_existing(cfg)
+        elif action == "user.suspend":
+            result = handlers_user.suspend_user(cfg, params.get("username"))
+        elif action == "user.resume":
+            result = handlers_user.resume_user(cfg, params.get("username"))
+        elif action == "user.delete":
+            result = handlers_user.delete_user(
+                cfg, params.get("username"), archive=bool(params.get("archive", True))
+            )
+        elif action == "ssh.validate":
+            result = handlers_ssh.validate_pubkey(cfg, params.get("raw_key"))
+        elif action == "ssh.sync":
+            result = handlers_ssh.sync_authorized_keys(
+                cfg, params.get("username"), params.get("keys")
+            )
+        elif action == "nginx.write_cert":
+            result = handlers_nginx.write_cert(
+                cfg, params.get("domain"), params.get("cert_pem"), params.get("key_pem")
+            )
+        elif action == "nginx.sync_route":
+            result = handlers_nginx.sync_route(cfg, params)
+        elif action == "nginx.delete_route":
+            result = handlers_nginx.delete_route(cfg, params.get("route_id"))
+        elif action == "nginx.sync_portal":
+            result = handlers_nginx.sync_portal(
+                cfg, params.get("portal_fqdn"), params.get("base_domain")
+            )
+        elif action == "nginx.issue_custom_cert":
+            result = handlers_nginx.issue_custom_cert(
+                cfg, params.get("fqdn"), params.get("email")
+            )
+        elif action == "docker.status":
+            result = handlers_docker.docker_status(cfg, params.get("username"))
+        elif action == "docker.init":
+            result = handlers_docker.docker_init(cfg, params.get("username"))
+        elif action == "docker.control":
+            result = handlers_docker.docker_control(
+                cfg, params.get("username"), params.get("op")
+            )
+        elif action == "agy.status":
+            result = handlers_agy.agy_status(cfg, params.get("username"))
+        elif action == "agy.install":
+            result = handlers_agy.agy_install(
+                cfg, params.get("username"), overwrite=bool(params.get("overwrite", False))
+            )
+        elif action == "agy.read_settings":
+            result = handlers_agy.agy_read_settings(cfg, params.get("username"))
+        elif action == "agy.write_settings":
+            result = handlers_agy.agy_write_settings(
+                cfg, params.get("username"), params.get("content_json")
+            )
+        else:
+            return {"id": req_id, "ok": False, "result": None, "error": "Unknown action"}
+        return {"id": req_id, "ok": True, "result": result, "error": None}
+    except ValidationError as exc:
+        LOG.warning("Validation error on %s: %s", action, exc)
+        return {"id": req_id, "ok": False, "result": None, "error": str(exc)}
+    except Exception as exc:
+        LOG.error("Handler error on %s: %s\n%s", action, exc, traceback.format_exc())
+        return {"id": req_id, "ok": False, "result": None, "error": str(exc)}
+
+
+class WorkerUnixServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def __init__(self, server_address: str, cfg: WorkerConfig) -> None:
+        self.cfg = cfg
+        super().__init__(server_address, _RequestHandler)
+
+
+class _RequestHandler(socketserver.BaseRequestHandler):
+    def handle(self) -> None:
+        server: WorkerUnixServer = self.server  # type: ignore[assignment]
+        self.request.settimeout(300.0)
+        try:
+            req = recv_frame(self.request)
+        except ProtocolError as exc:
+            LOG.warning("Protocol error: %s", exc)
+            try:
+                send_frame(
+                    self.request,
+                    {"id": "", "ok": False, "result": None, "error": str(exc)},
+                )
+            except OSError:
+                pass
+            return
+        resp = dispatch_request(server.cfg, req)
+        try:
+            send_frame(self.request, resp)
+        except OSError:
+            pass
+
+
+def serve(cfg: WorkerConfig) -> None:
+    if not cfg.worker_token or len(cfg.worker_token) < 16:
+        raise RuntimeError("UPANEL_WORKER_TOKEN must be set (at least 16 chars)")
+
+    sock_dir = os.path.dirname(cfg.socket_path) or "."
+    os.makedirs(sock_dir, mode=0o750, exist_ok=True)
+    if os.geteuid() == 0:
+        os.chown(sock_dir, 0, cfg.socket_gid)
+    if os.path.exists(cfg.socket_path):
+        os.unlink(cfg.socket_path)
+
+    server = WorkerUnixServer(cfg.socket_path, cfg)
+    os.chmod(cfg.socket_path, 0o660)
+    if os.geteuid() == 0:
+        os.chown(cfg.socket_path, 0, cfg.socket_gid)
+
+    def _stop(_signum: int, _frame: Any) -> None:
+        LOG.info("Shutting down upanel-worker")
+        raise SystemExit(0)
+
+    signal.signal(signal.SIGTERM, _stop)
+    signal.signal(signal.SIGINT, _stop)
+    LOG.info("upanel-worker %s listening on %s", VERSION, cfg.socket_path)
+    try:
+        server.serve_forever(poll_interval=0.5)
+    except SystemExit:
+        pass
+    finally:
+        server.server_close()
+        try:
+            if os.path.exists(cfg.socket_path):
+                os.unlink(cfg.socket_path)
+        except OSError:
+            pass
+
+
+def main() -> None:
+    logging.basicConfig(
+        level=os.environ.get("UPANEL_LOG_LEVEL", "INFO"),
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        stream=sys.stderr,
+    )
+    serve(WorkerConfig.from_env())
+
+
+if __name__ == "__main__":
+    main()

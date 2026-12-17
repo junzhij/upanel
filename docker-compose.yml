@@ -1,0 +1,36 @@
+services:
+  upanel-web:
+    image: ${UPANEL_IMAGE:-upanel-web:local}
+    build:
+      context: .
+      dockerfile: web/Dockerfile
+      args:
+        UPANEL_UID: ${UPANEL_UID:-990}
+        UPANEL_GID: ${UPANEL_GID:-990}
+    container_name: upanel-web
+    restart: unless-stopped
+    user: "${UPANEL_UID:-990}:${UPANEL_GID:-990}"
+    ports:
+      - "127.0.0.1:18000:8000"
+    env_file:
+      - ${UPANEL_ENV_FILE:-/etc/upanel/upanel.env}
+    volumes:
+      - /var/lib/upanel:/var/lib/upanel
+      - /run/upanel:/run/upanel
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  upanel-nginx:
+    image: nginx:1.27-alpine
+    container_name: upanel-nginx
+    restart: unless-stopped
+    network_mode: host
+    volumes:
+      - /etc/upanel/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - /etc/upanel/nginx/conf.d:/etc/nginx/conf.d:ro
+      - /etc/upanel/nginx/cloudflare-realip.conf:/etc/nginx/cloudflare-realip.conf:ro
+      - /etc/upanel/certs:/etc/upanel/certs:ro
+      - /etc/letsencrypt:/etc/letsencrypt:ro
+      - /var/www/certbot:/var/www/certbot:ro

@@ -143,6 +143,62 @@ def dispatch_request(cfg: WorkerConfig, req: dict[str, Any]) -> dict[str, Any]:
             result = handlers_docker.docker_control(
                 cfg, params.get("username"), params.get("op")
             )
+        elif action == "docker.containers.list":
+            result = handlers_docker.list_containers(cfg, params.get("username"))
+        elif action == "docker.containers.create":
+            result = handlers_docker.create_container(cfg, params)
+        elif action == "docker.containers.action":
+            result = handlers_docker.container_action(
+                cfg,
+                params.get("username"),
+                params.get("container"),
+                params.get("op"),
+                force=bool(params.get("force", False)),
+            )
+        elif action == "docker.containers.logs":
+            result = handlers_docker.container_logs(
+                cfg,
+                params.get("username"),
+                params.get("container"),
+                tail=params.get("tail", 200),
+            )
+        elif action == "docker.containers.inspect":
+            result = handlers_docker.container_inspect(
+                cfg, params.get("username"), params.get("container")
+            )
+        elif action == "docker.images.list":
+            result = handlers_docker.list_images(cfg, params.get("username"))
+        elif action == "docker.images.pull":
+            result = handlers_docker.pull_image(
+                cfg, params.get("username"), params.get("image")
+            )
+        elif action == "docker.images.remove":
+            result = handlers_docker.remove_image(
+                cfg,
+                params.get("username"),
+                params.get("image"),
+                force=bool(params.get("force", False)),
+            )
+        elif action == "docker.images.prune":
+            result = handlers_docker.prune_images(cfg, params.get("username"))
+        elif action == "docker.networks.list":
+            result = handlers_docker.list_networks(cfg, params.get("username"))
+        elif action == "docker.networks.create":
+            result = handlers_docker.create_network(cfg, params)
+        elif action == "docker.networks.remove":
+            result = handlers_docker.remove_network(
+                cfg, params.get("username"), params.get("network")
+            )
+        elif action == "docker.networks.connect":
+            result = handlers_docker.connect_network(
+                cfg,
+                params.get("username"),
+                params.get("network"),
+                params.get("container"),
+                params.get("op", "connect"),
+            )
+        elif action == "docker.networks.prune":
+            result = handlers_docker.prune_networks(cfg, params.get("username"))
         elif action == "agy.status":
             result = handlers_agy.agy_status(cfg, params.get("username"))
         elif action == "agy.install":

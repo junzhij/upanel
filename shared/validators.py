@@ -7,6 +7,7 @@ any unvalidated payload originating from the web container.
 from __future__ import annotations
 
 import base64
+import ipaddress
 import json
 import os
 import re
@@ -81,9 +82,15 @@ ALLOWED_SSH_KEY_TYPES = frozenset(
 
 ALLOWED_ROLES = frozenset({"superadmin", "admin", "user"})
 ALLOWED_DOCKER_OPS = frozenset({"start", "stop", "restart"})
+ALLOWED_CONTAINER_OPS = frozenset({"start", "stop", "restart", "remove"})
+ALLOWED_RESTART_POLICIES = frozenset({"no", "always", "unless-stopped", "on-failure"})
 ALLOWED_TLS_MODES = frozenset({"cf_origin", "http_only"})
 ALLOWED_KEYGEN_TYPES = frozenset({"ed25519", "rsa", "ecdsa"})
 SSH_HOST_ALIAS_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+DOCKER_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$")
+DOCKER_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+DOCKER_IMAGE_REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/@:-]{0,254}$")
+ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
 
 
 class ValidationError(ValueError):
@@ -368,6 +375,221 @@ def validate_instance_name(name: Any) -> str:
             "Instance name must be 1-64 characters using only letters, digits, '.', '_' or '-'"
         )
     return cleaned
+
+
+def validate_docker_name(value: Any, *, label: str = "Name", required: bool = True) -> str:
+    if value is None or (isinstance(value, str) and not value.strip()):
+        if required:
+            raise ValidationError(f"{label} is required")
+        return ""
+    if not isinstance(value, str):
+        raise ValidationError(f"{label} must be a string")
+    cleaned = value.strip()
+    if not DOCKER_NAME_RE.fullmatch(cleaned):
+        raise ValidationError(
+            f"{label} must be 1-63 chars starting with an alphanumeric character "
+            "and containing only letters, digits, '_', '.' or '-'"
+        )
+    return cleaned
+
+
+def validate_docker_identifier(value: Any, *, label: str = "Identifier") -> str:
+    if not isinstance(value, str):
+        raise ValidationError(f"{label} must be a string")
+    cleaned = value.strip()
+    if not DOCKER_ID_RE.fullmatch(cleaned):
+        raise ValidationError(f"Invalid {label.lower()}")
+    return cleaned
+
+
+def validate_docker_image_ref(value: Any) -> str:
+    if not isinstance(value, str):
+        raise ValidationError("Image reference must be a string")
+    cleaned = value.strip()
+    if not cleaned or ".." in cleaned or not DOCKER_IMAGE_REF_RE.fullmatch(cleaned):
+        raise ValidationError("Invalid Docker image reference")
+    return cleaned
+
+
+def validate_container_op(op: Any) -> str:
+    if not isinstance(op, str) or op not in ALLOWED_CONTAINER_OPS:
+        raise ValidationError("Container action must be start, stop, restart, or remove")
+    return op
+
+
+def validate_restart_policy(value: Any) -> str:
+    if value is None or value == "":
+        return "unless-stopped"
+    if not isinstance(value, str) or value not in ALLOWED_RESTART_POLICIES:
+        raise ValidationError(
+            "Restart policy must be no, always, unless-stopped, or on-failure"
+        )
+    return value
+
+
+def validate_container_ports(
+    items: Any,
+    *,
+    port_start: int | None = None,
+    port_end: int | None = None,
+) -> list[dict[str, Any]]:
+    if items is None:
+        return []
+    if not isinstance(items, list):
+        raise ValidationError("ports must be a list")
+    if len(items) > 32:
+        raise ValidationError("Too many port mappings (max 32)")
+
+    normalized: list[dict[str, Any]] = []
+    seen: set[tuple[str, int, str]] = set()
+    for item in items:
+        if not isinstance(item, dict):
+            raise ValidationError("Each port mapping must be an object")
+        hp = validate_port(item.get("host_port"), low=1024, high=65535)
+        if port_start is not None and port_end is not None:
+            if hp < port_start or hp > port_end:
+                raise ValidationError(
+                    f"Host port {hp} is outside assigned range ({port_start}-{port_end})"
+                )
+        cp = validate_port(item.get("container_port"), low=1, high=65535)
+        proto = str(item.get("protocol") or "tcp").strip().lower()
+        if proto not in ("tcp", "udp"):
+            raise ValidationError("Port protocol must be tcp or udp")
+        bind_ip = str(item.get("bind_ip") or "127.0.0.1").strip()
+        if bind_ip not in ("127.0.0.1", "0.0.0.0"):
+            raise ValidationError("bind_ip must be 127.0.0.1 or 0.0.0.0")
+        key = (bind_ip, hp, proto)
+        if key in seen:
+            raise ValidationError(f"Duplicate host port mapping {hp}/{proto}")
+        seen.add(key)
+        normalized.append(
+            {
+                "bind_ip": bind_ip,
+                "host_port": hp,
+                "container_port": cp,
+                "protocol": proto,
+            }
+        )
+    return normalized
+
+
+def validate_container_env(raw: Any) -> list[tuple[str, str]]:
+    if raw is None:
+        return []
+    pairs: list[tuple[str, str]] = []
+    if isinstance(raw, dict):
+        items = list(raw.items())
+    elif isinstance(raw, list):
+        items = []
+        for entry in raw:
+            if isinstance(entry, dict):
+                items.append((entry.get("key"), entry.get("value", "")))
+            elif isinstance(entry, str) and "=" in entry:
+                k, v = entry.split("=", 1)
+                items.append((k.strip(), v))
+            else:
+                raise ValidationError("Invalid environment variable entry")
+    else:
+        raise ValidationError("env must be an object or list")
+
+    if len(items) > 64:
+        raise ValidationError("Too many environment variables (max 64)")
+    for k, v in items:
+        if not isinstance(k, str) or not ENV_KEY_RE.fullmatch(k.strip()):
+            raise ValidationError(f"Invalid environment variable name '{k}'")
+        val = "" if v is None else str(v)
+        if len(val) > 4096 or any(ch in val for ch in ("\x00", "\r", "\n")):
+            raise ValidationError(f"Invalid value for environment variable '{k}'")
+        pairs.append((k.strip(), val))
+    return pairs
+
+
+def validate_container_volumes(
+    items: Any, *, home_dir: str
+) -> list[dict[str, Any]]:
+    if items is None:
+        return []
+    if not isinstance(items, list):
+        raise ValidationError("volumes must be a list")
+    if len(items) > 16:
+        raise ValidationError("Too many volume mounts (max 16)")
+    norm_home = os.path.normpath(home_dir)
+    if not os.path.isabs(norm_home):
+        raise ValidationError("Invalid user home_dir")
+
+    mounts: list[dict[str, Any]] = []
+    seen_targets: set[str] = set()
+    for item in items:
+        if not isinstance(item, dict):
+            raise ValidationError("Each volume mount must be an object")
+        raw_src = item.get("source")
+        raw_dst = item.get("target")
+        ro = bool(item.get("readonly", False))
+        if not isinstance(raw_src, str) or not raw_src.strip():
+            raise ValidationError("Volume source is required")
+        if not isinstance(raw_dst, str) or not raw_dst.strip():
+            raise ValidationError("Volume target path is required")
+        src = raw_src.strip()
+        dst = os.path.normpath(raw_dst.strip())
+        if (
+            not dst.startswith("/")
+            or dst == "/"
+            or len(dst) > 255
+            or any(ch in dst for ch in ("\x00", "\r", "\n", ":"))
+        ):
+            raise ValidationError(f"Invalid container mount path '{raw_dst}'")
+        if dst in seen_targets:
+            raise ValidationError(f"Duplicate container mount path '{dst}'")
+        seen_targets.add(dst)
+
+        # Named volume (no slash) vs home-directory bind path
+        if "/" not in src and not src.startswith(".") and not src.startswith("~"):
+            vol_name = validate_docker_name(src, label="Volume name")
+            mounts.append(
+                {"kind": "volume", "source": vol_name, "target": dst, "readonly": ro}
+            )
+        else:
+            if any(ch in src for ch in ("\x00", "\r", "\n", ":")):
+                raise ValidationError("Bind mount source contains invalid characters")
+            if src == "~" or src.startswith("~/"):
+                candidate = os.path.join(norm_home, src[2:])
+            elif os.path.isabs(src):
+                candidate = src
+            else:
+                candidate = os.path.join(norm_home, src)
+            resolved = os.path.normpath(candidate)
+            if resolved != norm_home and not resolved.startswith(norm_home + os.sep):
+                raise ValidationError(
+                    f"Bind mount source must reside within home directory ({norm_home})"
+                )
+            mounts.append(
+                {"kind": "bind", "source": resolved, "target": dst, "readonly": ro}
+            )
+    return mounts
+
+
+def validate_subnet_cidr(value: Any) -> str:
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return ""
+    if not isinstance(value, str):
+        raise ValidationError("Subnet must be a CIDR string")
+    try:
+        net = ipaddress.ip_network(value.strip(), strict=False)
+    except ValueError as exc:
+        raise ValidationError(f"Invalid subnet CIDR: {exc}") from exc
+    return str(net)
+
+
+def validate_ip_addr(value: Any) -> str:
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return ""
+    if not isinstance(value, str):
+        raise ValidationError("IP address must be a string")
+    try:
+        ip = ipaddress.ip_address(value.strip())
+    except ValueError as exc:
+        raise ValidationError(f"Invalid IP address: {exc}") from exc
+    return str(ip)
 
 
 def is_subdomain_or_equal(candidate: str, base: str) -> bool:

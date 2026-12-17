@@ -5,7 +5,7 @@ import pytest
 
 from shared.validators import ValidationError
 from worker.config import WorkerConfig
-from worker import handlers_nginx, handlers_ssh, handlers_user
+from worker import handlers_docker, handlers_nginx, handlers_ssh, handlers_user
 
 
 def _make_cfg(tmp_path, runner=None):
@@ -246,3 +246,198 @@ def test_parse_remote_control_status():
     assert inactive["active"] is False
     assert inactive["status"] == "inactive"
     assert inactive["instance_name"] == ""
+
+
+def test_docker_containers_images_networks_handlers(tmp_path, monkeypatch):
+    import json
+    from types import SimpleNamespace
+
+    home_alice = tmp_path / "home" / "alice"
+    home_alice.mkdir(parents=True)
+    fake_pw = SimpleNamespace(
+        pw_name="alice",
+        pw_uid=2001,
+        pw_gid=2001,
+        pw_dir=str(home_alice),
+    )
+
+    with pytest.raises(ValidationError):
+        handlers_docker._require_user_daemon(_make_cfg(tmp_path), "root")
+
+    monkeypatch.setattr(
+        handlers_docker, "_require_user_daemon", lambda cfg, u: ("alice", fake_pw)
+    )
+
+    recorded_docker_args: list[list[str]] = []
+
+    def fake_runner(argv, **kw):
+        # Extract everything after "docker"
+        idx = argv.index("docker")
+        dargs = list(argv[idx + 1 :])
+        recorded_docker_args.append(dargs)
+        if dargs[:2] == ["ps", "-a"]:
+            line = json.dumps(
+                {
+                    "ID": "abcdef0123456789abcdef0123456789",
+                    "Names": "web-demo",
+                    "Image": "nginx:1.27-alpine",
+                    "Command": '"nginx -g \'daemon off;\'"',
+                    "State": "running",
+                    "Status": "Up 3 hours",
+                    "Ports": "127.0.0.1:20101->80/tcp, 0.0.0.0:20102->53/udp",
+                    "Networks": "bridge,app-net",
+                    "CreatedAt": "2026-12-17 06:00:00 +0000 UTC",
+                    "RunningFor": "3 hours ago",
+                }
+            )
+            return subprocess.CompletedProcess(argv, 0, line + "\n", "")
+        if dargs[:2] == ["image", "ls"]:
+            lines = "\n".join(
+                [
+                    json.dumps(
+                        {
+                            "ID": "sha256:111122223333444455556666",
+                            "Repository": "nginx",
+                            "Tag": "1.27-alpine",
+                            "Size": "47MB",
+                            "CreatedSince": "2 weeks ago",
+                            "CreatedAt": "2026-12-01",
+                        }
+                    ),
+                    json.dumps(
+                        {
+                            "ID": "sha256:aaaabbbbccccddddeeeeffff",
+                            "Repository": "<none>",
+                            "Tag": "<none>",
+                            "Size": "12MB",
+                            "CreatedSince": "1 day ago",
+                            "CreatedAt": "2026-12-16",
+                        }
+                    ),
+                ]
+            )
+            return subprocess.CompletedProcess(argv, 0, lines + "\n", "")
+        if dargs[:2] == ["network", "ls"]:
+            lines = "\n".join(
+                [
+                    json.dumps(
+                        {
+                            "ID": "net1111111112222",
+                            "Name": "bridge",
+                            "Driver": "bridge",
+                            "Scope": "local",
+                            "Internal": "false",
+                            "IPv6": "false",
+                        }
+                    ),
+                    json.dumps(
+                        {
+                            "ID": "net9999999998888",
+                            "Name": "app-net",
+                            "Driver": "bridge",
+                            "Scope": "local",
+                            "Internal": "true",
+                            "IPv6": "false",
+                        }
+                    ),
+                ]
+            )
+            return subprocess.CompletedProcess(argv, 0, lines + "\n", "")
+        if dargs[:2] == ["network", "inspect"]:
+            insp = json.dumps(
+                [
+                    {
+                        "Id": "net1111111112222",
+                        "Internal": False,
+                        "EnableIPv6": False,
+                        "IPAM": {"Config": [{"Subnet": "172.17.0.0/16", "Gateway": "172.17.0.1"}]},
+                        "Containers": {},
+                    },
+                    {
+                        "Id": "net9999999998888",
+                        "Internal": True,
+                        "EnableIPv6": False,
+                        "IPAM": {"Config": [{"Subnet": "172.30.0.0/24", "Gateway": "172.30.0.1"}]},
+                        "Containers": {
+                            "abcdef0123456789": {
+                                "Name": "web-demo",
+                                "IPv4Address": "172.30.0.2/24",
+                                "IPv6Address": "",
+                            }
+                        },
+                    },
+                ]
+            )
+            return subprocess.CompletedProcess(argv, 0, insp, "")
+        if dargs[0] == "run":
+            return subprocess.CompletedProcess(argv, 0, "fedcba9876543210fedcba9876543210\n", "")
+        return subprocess.CompletedProcess(argv, 0, "ok\n", "")
+
+    cfg = _make_cfg(tmp_path, runner=fake_runner)
+
+    # Containers list
+    clist = handlers_docker.list_containers(cfg, "alice")["containers"]
+    assert len(clist) == 1
+    assert clist[0]["short_id"] == "abcdef012345"
+    assert clist[0]["host_ports"] == [20101]
+    assert len(clist[0]["port_bindings"]) == 2
+    assert clist[0]["networks"] == ["bridge", "app-net"]
+
+    # Create container with safe home bind mount & named volume
+    created = handlers_docker.create_container(
+        cfg,
+        {
+            "username": "alice",
+            "name": "api-1",
+            "image": "nginx:1.27-alpine",
+            "ports": [{"host_port": 20105, "container_port": 80, "protocol": "tcp", "bind_ip": "127.0.0.1"}],
+            "env": {"NODE_ENV": "production"},
+            "volumes": [
+                {"source": "~/html", "target": "/usr/share/nginx/html", "readonly": True},
+                {"source": "cache_vol", "target": "/var/cache/nginx", "readonly": False},
+            ],
+            "network": "app-net",
+            "restart_policy": "unless-stopped",
+            "command": "nginx -g 'daemon off;'",
+        },
+    )
+    assert created["short_id"] == "fedcba987654"
+    assert (home_alice / "html").is_dir()
+    run_cmd = recorded_docker_args[-1]
+    assert "--name" in run_cmd and "api-1" in run_cmd
+    assert "127.0.0.1:20105:80/tcp" in run_cmd
+    assert "NODE_ENV=production" in run_cmd
+    assert "cache_vol:/var/cache/nginx" in run_cmd
+    assert run_cmd[-3:] == ["nginx", "-g", "daemon off;"]
+
+    # Symlink escaping home directory is rejected
+    escape_link = home_alice / "evil_link"
+    escape_link.symlink_to("/etc")
+    with pytest.raises(ValidationError):
+        handlers_docker.create_container(
+            cfg,
+            {
+                "username": "alice",
+                "image": "nginx:1.27-alpine",
+                "volumes": [{"source": "~/evil_link", "target": "/mnt/etc"}],
+            },
+        )
+
+    # Images list
+    imgs = handlers_docker.list_images(cfg, "alice")["images"]
+    assert len(imgs) == 2
+    assert imgs[0]["ref"] == "nginx:1.27-alpine" and imgs[0]["dangling"] is False
+    assert imgs[1]["dangling"] is True and imgs[1]["short_id"] == "aaaabbbbcccc"
+
+    # Networks list and built-in network protection
+    nets = handlers_docker.list_networks(cfg, "alice")["networks"]
+    assert len(nets) == 2
+    assert nets[0]["builtin"] is True
+    assert nets[1]["builtin"] is False
+    assert nets[1]["subnet"] == "172.30.0.0/24"
+    assert nets[1]["containers"][0]["name"] == "web-demo"
+
+    with pytest.raises(ValidationError, match="Built-in"):
+        handlers_docker.remove_network(cfg, "alice", "bridge")
+    with pytest.raises(ValidationError, match="reserved"):
+        handlers_docker.create_network(cfg, {"username": "alice", "name": "host"})

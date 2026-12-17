@@ -3,15 +3,18 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>upanel — 用户出入站与自助平台</title>
-  <link rel="stylesheet" href="/static/app.css?v=4" />
+  <title>upanel — 工作台与控制台</title>
+  <link rel="stylesheet" href="/static/app.css?v=5" />
 </head>
 <body>
   <div id="app" class="app-shell">
-    <div class="center-loading">正在加载 upanel…</div>
+    <div class="center-loading">
+      <div class="spinner"></div>
+      <span>正在加载 upanel…</span>
+    </div>
   </div>
   <div id="modal-root" class="modal-backdrop hidden" role="dialog" aria-modal="true"></div>
   <div id="toast-root" class="toast-stack" aria-live="polite"></div>
-  <script type="module" src="/static/app.js?v=4"></script>
+  <script type="module" src="/static/app.js?v=5"></script>
 </body>
 </html>

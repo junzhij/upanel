@@ -22,6 +22,9 @@ class MockWorker:
         self.agy_settings: dict[str, dict[str, Any]] = {}
         self.agy_installed: set[str] = set()
         self.docker_ready: set[str] = set()
+        self.containers: dict[str, list[dict[str, Any]]] = {}
+        self.images: dict[str, list[dict[str, Any]]] = {}
+        self.networks: dict[str, list[dict[str, Any]]] = {}
 
     def call(self, action: str, params: dict[str, Any] | None = None, *, timeout: float = 30.0) -> Any:
         p = dict(params or {})
@@ -98,6 +101,146 @@ class MockWorker:
             return {"username": p["username"], "status": "ready", "log": "Docker initialized"}
         if action == "docker.control":
             return {"username": p["username"], "status": "stopped" if p["op"] == "stop" else "ready"}
+        if action == "docker.containers.list":
+            return {"containers": list(self.containers.get(p["username"], []))}
+        if action == "docker.containers.create":
+            uname = p["username"]
+            cid = f"c{len(self.containers.get(uname, [])) + 1:011d}abcdef"
+            bindings = [
+                {
+                    "host_port": pm["host_port"],
+                    "container_port": pm["container_port"],
+                    "protocol": pm["protocol"],
+                }
+                for pm in p.get("ports", [])
+            ]
+            item = {
+                "id": cid,
+                "short_id": cid[:12],
+                "name": p.get("name") or f"ct-{cid[:6]}",
+                "image": p["image"],
+                "command": p.get("command") or "",
+                "state": "running",
+                "status": "Up 1 second",
+                "ports": "",
+                "port_bindings": bindings,
+                "host_ports": [b["host_port"] for b in bindings if b["protocol"] == "tcp"],
+                "networks": [p.get("network") or "bridge"],
+                "created_at": "2026-12-17",
+                "running_for": "1 second ago",
+            }
+            self.containers.setdefault(uname, []).append(item)
+            return {"container_id": cid, "short_id": cid[:12], "log": f"Started {cid[:12]}"}
+        if action == "docker.containers.action":
+            uname = p["username"]
+            target = p["container"]
+            items = self.containers.setdefault(uname, [])
+            if p["op"] == "remove":
+                self.containers[uname] = [
+                    c for c in items if target not in (c["id"], c["short_id"], c["name"])
+                ]
+            else:
+                for c in items:
+                    if target in (c["id"], c["short_id"], c["name"]):
+                        c["state"] = "exited" if p["op"] == "stop" else "running"
+            return {"container": target, "action": p["op"], "ok": True}
+        if action == "docker.containers.logs":
+            return {"container": p["container"], "tail": p.get("tail", 200), "logs": "2026-12-17T00:00:00Z ready"}
+        if action == "docker.containers.inspect":
+            return {
+                "id": p["container"],
+                "name": "web",
+                "image": "nginx:1.27-alpine",
+                "created": "2026-12-17T00:00:00Z",
+                "state": {"status": "running", "running": True, "pid": 1234, "exit_code": 0},
+                "restart_policy": "unless-stopped",
+                "entrypoint": [],
+                "cmd": ["nginx"],
+                "workdir": "/",
+                "env": ["PATH=/usr/bin"],
+                "mounts": [],
+                "networks": [{"name": "bridge", "ipv4": "172.17.0.2", "ipv6": "", "gateway": "172.17.0.1", "mac": ""}],
+            }
+        if action == "docker.images.list":
+            return {"images": list(self.images.get(p["username"], []))}
+        if action == "docker.images.pull":
+            uname = p["username"]
+            ref = p["image"]
+            repo, _, tag = ref.partition(":")
+            tag = tag or "latest"
+            self.images.setdefault(uname, []).append(
+                {
+                    "id": f"sha256:{hashlib.sha256(ref.encode()).hexdigest()}",
+                    "short_id": hashlib.sha256(ref.encode()).hexdigest()[:12],
+                    "repository": repo,
+                    "tag": tag,
+                    "ref": f"{repo}:{tag}",
+                    "dangling": False,
+                    "size": "32MB",
+                    "created_since": "just now",
+                    "created_at": "2026-12-17",
+                }
+            )
+            return {"image": ref, "log": f"Status: Downloaded newer image for {ref}"}
+        if action == "docker.images.remove":
+            uname = p["username"]
+            ref = p["image"]
+            self.images[uname] = [
+                im for im in self.images.get(uname, []) if ref not in (im["ref"], im["short_id"], im["id"])
+            ]
+            return {"image": ref, "removed": True, "log": f"Untagged: {ref}"}
+        if action == "docker.images.prune":
+            return {"pruned": True, "log": "Total reclaimed space: 0B"}
+        if action == "docker.networks.list":
+            uname = p["username"]
+            base = [
+                {
+                    "id": "net000000000001",
+                    "short_id": "net000000000",
+                    "name": "bridge",
+                    "driver": "bridge",
+                    "scope": "local",
+                    "internal": False,
+                    "ipv6": False,
+                    "subnet": "172.17.0.0/16",
+                    "gateway": "172.17.0.1",
+                    "containers": [],
+                    "builtin": True,
+                    "created_at": "2026-12-17",
+                }
+            ]
+            return {"networks": base + list(self.networks.get(uname, []))}
+        if action == "docker.networks.create":
+            uname = p["username"]
+            nid = f"net{len(self.networks.get(uname, [])) + 10:012d}"
+            self.networks.setdefault(uname, []).append(
+                {
+                    "id": nid,
+                    "short_id": nid[:12],
+                    "name": p["name"],
+                    "driver": p.get("driver") or "bridge",
+                    "scope": "local",
+                    "internal": bool(p.get("internal")),
+                    "ipv6": bool(p.get("ipv6")),
+                    "subnet": p.get("subnet") or "172.29.0.0/24",
+                    "gateway": p.get("gateway") or "172.29.0.1",
+                    "containers": [],
+                    "builtin": False,
+                    "created_at": "2026-12-17",
+                }
+            )
+            return {"id": nid, "short_id": nid[:12], "name": p["name"]}
+        if action == "docker.networks.connect":
+            return {"network": p["network"], "container": p["container"], "op": p["op"], "ok": True}
+        if action == "docker.networks.remove":
+            uname = p["username"]
+            target = p["network"]
+            self.networks[uname] = [
+                n for n in self.networks.get(uname, []) if target not in (n["id"], n["short_id"], n["name"])
+            ]
+            return {"network": target, "removed": True}
+        if action == "docker.networks.prune":
+            return {"pruned": True, "log": ""}
         if action == "agy.status":
             inst = p["username"] in self.agy_installed
             logged = p["username"] in getattr(self, "agy_logged_in", set())
@@ -487,3 +630,140 @@ def test_agy_login_and_remote_control_flow(env):
     rc_off = admin.post("/api/users/me/agy/remote-control/stop", headers=ah)
     assert rc_off.status_code == 200
     assert rc_off.json()["remote_control"]["active"] is False
+
+
+def test_docker_resources_management_flow(env):
+    app, worker, _settings = env
+    admin, ah = _login(app, "opsadmin", "AdminPass123!")
+
+    # Provision and activate alice (assigned port range 20100-20199)
+    cr = admin.post("/api/admin/users", headers=ah, json={"username": "alice"}).json()
+    alice = TestClient(app)
+    act = alice.post(
+        "/api/auth/activate",
+        json={"token": cr["activation_token"], "password": "AlicePassword99!"},
+    )
+    assert act.status_code == 200
+    alh = {"X-CSRF-Token": act.json()["csrf_token"]}
+    worker.docker_ready.add("alice")
+
+    # Reject host port outside alice's assigned port range (20100-20199)
+    bad_port = alice.post(
+        "/api/users/me/docker/containers",
+        headers=alh,
+        json={
+            "name": "web-bad",
+            "image": "nginx:1.27-alpine",
+            "ports": [{"host_port": 20005, "container_port": 80}],
+        },
+    )
+    assert bad_port.status_code == 400
+
+    # Reject bind mount outside alice's home directory (/mnt/data/home/alice)
+    bad_vol = alice.post(
+        "/api/users/me/docker/containers",
+        headers=alh,
+        json={
+            "name": "web-escape",
+            "image": "nginx:1.27-alpine",
+            "volumes": [{"source": "/etc", "target": "/host-etc"}],
+        },
+    )
+    assert bad_vol.status_code == 400
+
+    # Pull image async job
+    pj = alice.post(
+        "/api/users/me/docker/images/pull",
+        headers=alh,
+        json={"image": "nginx:1.27-alpine"},
+    )
+    assert pj.status_code == 200, pj.text
+    for _ in range(30):
+        jr = alice.get(f"/api/jobs/{pj.json()['job_id']}").json()["job"]
+        if jr["status"] in ("succeeded", "failed"):
+            break
+        time.sleep(0.05)
+    assert jr["status"] == "succeeded", jr
+    imgs = alice.get("/api/users/me/docker/images").json()["images"]
+    assert any(im["ref"] == "nginx:1.27-alpine" for im in imgs)
+
+    # Create custom network
+    cn = alice.post(
+        "/api/users/me/docker/networks",
+        headers=alh,
+        json={"name": "app-net", "subnet": "172.30.0.0/24", "gateway": "172.30.0.1"},
+    )
+    assert cn.status_code == 200, cn.text
+    nets = alice.get("/api/users/me/docker/networks").json()["networks"]
+    assert {n["name"] for n in nets} == {"bridge", "app-net"}
+
+    # Create container async job within assigned port range & home bind mount
+    cc = alice.post(
+        "/api/users/me/docker/containers",
+        headers=alh,
+        json={
+            "name": "web",
+            "image": "nginx:1.27-alpine",
+            "ports": [{"host_port": 20105, "container_port": 80, "protocol": "tcp"}],
+            "env": {"APP_MODE": "demo"},
+            "volumes": [{"source": "~/html", "target": "/usr/share/nginx/html", "readonly": True}],
+            "network": "app-net",
+            "restart_policy": "unless-stopped",
+        },
+    )
+    assert cc.status_code == 200, cc.text
+    for _ in range(30):
+        jr = alice.get(f"/api/jobs/{cc.json()['job_id']}").json()["job"]
+        if jr["status"] in ("succeeded", "failed"):
+            break
+        time.sleep(0.05)
+    assert jr["status"] == "succeeded", jr
+
+    containers = alice.get("/api/users/me/docker/containers").json()["containers"]
+    assert len(containers) == 1
+    cid = containers[0]["short_id"]
+    assert containers[0]["host_ports"] == [20105]
+
+    # Container lifecycle, logs, inspect, and network attachment
+    assert alice.post(f"/api/users/me/docker/containers/{cid}/stop", headers=alh).status_code == 200
+    assert alice.post(f"/api/users/me/docker/containers/{cid}/start", headers=alh).status_code == 200
+    assert alice.post(f"/api/users/me/docker/containers/{cid}/restart", headers=alh).status_code == 200
+    logs_res = alice.get(f"/api/users/me/docker/containers/{cid}/logs?tail=100")
+    assert logs_res.status_code == 200 and "ready" in logs_res.json()["logs"]
+    insp_res = alice.get(f"/api/users/me/docker/containers/{cid}/inspect")
+    assert insp_res.status_code == 200 and insp_res.json()["state"]["running"] is True
+
+    assert (
+        alice.post(
+            "/api/users/me/docker/networks/app-net/attachments",
+            headers=alh,
+            json={"container": cid, "op": "connect"},
+        ).status_code
+        == 200
+    )
+    assert (
+        alice.post(
+            "/api/users/me/docker/networks/app-net/attachments",
+            headers=alh,
+            json={"container": cid, "op": "disconnect"},
+        ).status_code
+        == 200
+    )
+
+    # Isolation: alice cannot view opsadmin's containers, but opsadmin can view alice's
+    assert alice.get("/api/users/opsadmin/docker/containers").status_code == 403
+    assert admin.get("/api/users/alice/docker/containers").status_code == 200
+
+    # Cleanup container, network, and image
+    assert alice.delete(f"/api/users/me/docker/containers/{cid}?force=true", headers=alh).status_code == 200
+    assert alice.get("/api/users/me/docker/containers").json()["containers"] == []
+
+    assert alice.post("/api/users/me/docker/networks/prune", headers=alh).status_code == 200
+    assert alice.delete("/api/users/me/docker/networks/app-net", headers=alh).status_code == 200
+
+    assert alice.post("/api/users/me/docker/images/prune", headers=alh).status_code == 200
+    assert (
+        alice.delete("/api/users/me/docker/images?ref=nginx:1.27-alpine&force=true", headers=alh).status_code
+        == 200
+    )
+    assert alice.get("/api/users/me/docker/images").json()["images"] == []

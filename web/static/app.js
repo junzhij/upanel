@@ -5,15 +5,29 @@ const state = {
   sshHost: "",
   baseDomain: "",
   section: "overview", // overview | ssh | routes | docker | agy | admin-users | admin-domains | admin-settings
-  impersonate: null, // username or null
+  dockerTab: "containers", // containers | images | networks
+  dockerQuery: "",
+  impersonate: null,
   targetProfile: null,
   activeJobPoller: null,
   modalOnClose: null,
+  modalBackdropClose: true,
 };
 
 const appEl = document.getElementById("app");
 const modalRoot = document.getElementById("modal-root");
 const toastRoot = document.getElementById("toast-root");
+
+const ICONS = {
+  overview: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>`,
+  ssh: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="4.5"/></svg>`,
+  routes: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8"/><path d="M3.6 15h16.8"/><path d="M12 3a14.5 14.5 0 0 0 0 18"/><path d="M12 3a14.5 14.5 0 0 1 0 18"/></svg>`,
+  docker: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.3 7 12 12 20.7 7"/><line x1="12" y1="22" x2="12" y2="12"/></svg>`,
+  agy: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>`,
+  "admin-users": `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>`,
+  "admin-domains": `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>`,
+  "admin-settings": `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>`,
+};
 
 function esc(val) {
   return String(val ?? "")
@@ -53,26 +67,31 @@ function targetSlug() {
 
 function statusBadge(st) {
   const map = {
-    active: ["badge-success", "正常"],
-    ready: ["badge-success", "运行中"],
-    succeeded: ["badge-success", "成功"],
+    active: ["badge-success badge-dot", "正常"],
+    ready: ["badge-success badge-dot", "运行中"],
+    running: ["badge-success badge-dot", "运行中"],
+    succeeded: ["badge-success", "已完成"],
     issued: ["badge-success", "已签发"],
     inherited: ["badge-success", "泛域 TLS"],
     cf_origin: ["badge-success", "CF 源站证书"],
-    pending: ["badge-warning", "待激活"],
-    initializing: ["badge-info", "初始化中"],
-    installing: ["badge-info", "安装中"],
-    running: ["badge-info", "执行中"],
+    pending: ["badge-warning badge-dot", "待激活"],
+    initializing: ["badge-info badge-dot", "初始化中"],
+    installing: ["badge-info badge-dot", "安装中"],
+    restarting: ["badge-info badge-dot", "重启中"],
     queued: ["badge-info", "排队中"],
-    unmanaged: ["badge-warning", "未纳管"],
-    http_only: ["badge-warning", "仅 HTTP"],
-    stopped: ["badge-warning", "已停止"],
-    suspended: ["badge-danger", "已冻结"],
+    paused: ["badge-warning badge-dot", "已暂停"],
+    unmanaged: ["badge-warning", "待纳管"],
+    http_only: ["badge-warning", "HTTP"],
+    stopped: ["badge-warning badge-dot", "已停止"],
+    exited: ["", "已退出"],
+    created: ["badge-info", "已创建"],
+    suspended: ["badge-danger badge-dot", "已冻结"],
+    dead: ["badge-danger badge-dot", "异常"],
     failed: ["badge-danger", "失败"],
-    error: ["badge-danger", "异常"],
+    error: ["badge-danger badge-dot", "异常"],
     not_initialized: ["", "未初始化"],
     not_installed: ["", "未安装"],
-    none: ["", "无证书"],
+    none: ["", "未配置"],
   };
   const [cls, label] = map[st] || ["", st || "-"];
   return `<span class="badge ${cls}">${esc(label)}</span>`;
@@ -81,7 +100,7 @@ function statusBadge(st) {
 function roleBadge(role) {
   if (role === "superadmin") return `<span class="badge badge-info">超级管理员</span>`;
   if (role === "admin") return `<span class="badge badge-info">管理员</span>`;
-  return `<span class="badge">普通用户</span>`;
+  return `<span class="badge">用户</span>`;
 }
 
 function toast(msg, kind = "ok") {
@@ -89,13 +108,13 @@ function toast(msg, kind = "ok") {
   el.className = `toast ${kind}`;
   el.textContent = msg;
   toastRoot.appendChild(el);
-  setTimeout(() => el.remove(), 4200);
+  setTimeout(() => el.remove(), 4000);
 }
 
 async function copyText(text) {
   try {
     await navigator.clipboard.writeText(text);
-    toast("已复制到剪贴板");
+    toast("已复制");
   } catch {
     toast("复制失败，请手动选中复制", "err");
   }
@@ -140,6 +159,147 @@ function downloadText(filename, content) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/* Modal System */
+function openModal(title, bodyHtml, { onMount, onClose = null, backdropClose = true, size = "" } = {}) {
+  state.modalOnClose = null;
+  state.modalBackdropClose = backdropClose;
+  const sizeCls = size === "lg" ? "modal-lg" : size === "sm" ? "modal-sm" : "";
+  modalRoot.innerHTML = `
+    <div class="modal-card ${sizeCls}">
+      <div class="row-between" style="margin-bottom:14px">
+        <h3>${esc(title)}</h3>
+        <button class="btn btn-sm btn-ghost" id="modal-close-x" aria-label="关闭">✕</button>
+      </div>
+      <div id="modal-body">${bodyHtml}</div>
+    </div>
+  `;
+  modalRoot.classList.remove("hidden");
+  state.modalOnClose = onClose;
+  document.getElementById("modal-close-x").onclick = closeModal;
+  modalRoot.onclick = (e) => {
+    if (backdropClose && e.target === modalRoot) closeModal();
+  };
+  if (onMount) onMount(document.getElementById("modal-body"));
+}
+
+function closeModal() {
+  if (state.activeJobPoller) {
+    clearInterval(state.activeJobPoller);
+    state.activeJobPoller = null;
+  }
+  const cb = state.modalOnClose;
+  state.modalOnClose = null;
+  modalRoot.classList.add("hidden");
+  modalRoot.innerHTML = "";
+  if (cb) cb();
+}
+
+window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !modalRoot.classList.contains("hidden") && state.modalBackdropClose) {
+    closeModal();
+  }
+});
+
+function confirmModal({ title, message, confirmText = "确认", danger = false, extraCheckLabel = "" }) {
+  return new Promise((resolve) => {
+    let settled = false;
+    openModal(
+      title,
+      `
+        <p style="margin:0 0 14px;color:var(--text-secondary)">${esc(message)}</p>
+        ${
+          extraCheckLabel
+            ? `<div class="field"><label class="inline-check"><input type="checkbox" id="cfm-extra" /> ${esc(extraCheckLabel)}</label></div>`
+            : ""
+        }
+        <div class="row" style="justify-content:flex-end">
+          <button type="button" class="btn" id="cfm-cancel">取消</button>
+          <button type="button" class="btn ${danger ? "btn-danger" : "btn-primary"}" id="cfm-ok">${esc(confirmText)}</button>
+        </div>
+      `,
+      {
+        size: "sm",
+        onClose: () => {
+          if (!settled) resolve({ confirmed: false, extra: false });
+        },
+        onMount: () => {
+          document.getElementById("cfm-cancel").onclick = () => {
+            settled = true;
+            closeModal();
+            resolve({ confirmed: false, extra: false });
+          };
+          document.getElementById("cfm-ok").onclick = () => {
+            const extra = Boolean(document.getElementById("cfm-extra")?.checked);
+            settled = true;
+            closeModal();
+            resolve({ confirmed: true, extra });
+          };
+        },
+      }
+    );
+  });
+}
+
+function openJobModal(jobId, title, onDone) {
+  openModal(
+    title,
+    `
+      <div class="row-between" style="margin-bottom:8px">
+        <span class="mono muted">任务 #${esc(jobId.slice(0, 10))}</span>
+        <span id="job-modal-status">${statusBadge("queued")}</span>
+      </div>
+      <div id="job-modal-log" class="terminal-box" style="min-height:160px;max-height:400px">等待执行…</div>
+      <div class="row" style="justify-content:flex-end;margin-top:14px">
+        <button class="btn btn-primary" id="job-modal-ok" disabled>完成</button>
+      </div>
+    `,
+    {
+      size: "lg",
+      backdropClose: false,
+      onMount: () => {
+        const okBtn = document.getElementById("job-modal-ok");
+        okBtn.onclick = () => {
+          closeModal();
+          if (onDone) onDone();
+        };
+        const poll = async () => {
+          try {
+            const { job } = await api(`/api/jobs/${encodeURIComponent(jobId)}`);
+            const stEl = document.getElementById("job-modal-status");
+            const logEl = document.getElementById("job-modal-log");
+            if (!stEl || !logEl) return;
+            stEl.innerHTML = statusBadge(job.status);
+            const combined = [job.output_log, job.error_message ? `ERROR: ${job.error_message}` : ""]
+              .filter(Boolean)
+              .join("\n\n");
+            logEl.textContent = combined || "正在执行中，请稍候…";
+            logEl.scrollTop = logEl.scrollHeight;
+            if (job.status === "succeeded" || job.status === "failed") {
+              clearInterval(state.activeJobPoller);
+              state.activeJobPoller = null;
+              okBtn.disabled = false;
+              state.modalBackdropClose = true;
+              toast(
+                job.status === "succeeded" ? `${title}已完成` : `${title}失败：${job.error_message}`,
+                job.status === "succeeded" ? "ok" : "err"
+              );
+            }
+          } catch (err) {
+            clearInterval(state.activeJobPoller);
+            state.activeJobPoller = null;
+            okBtn.disabled = false;
+            state.modalBackdropClose = true;
+            toast(err.message, "err");
+          }
+        };
+        poll();
+        state.activeJobPoller = setInterval(poll, 1400);
+      },
+    }
+  );
+}
+
+/* SSH Config Helpers */
 function buildSshConfig({ alias, host, user, port, identityFile }) {
   const safe = (s, fallback) => String(s || fallback).replace(/[\r\n\0]/g, "").trim() || fallback;
   const a = safe(alias, `upanel-${user}`);
@@ -227,7 +387,7 @@ function buildSshSetupCommands({ alias, cfg, identityFile, privateKey = "", file
 
 function openSshConfigModal({ username, defaultAlias, defaultIdentityFile, defaultPrivateKey = "" }) {
   openModal(
-    "生成 ~/.ssh/config 配置",
+    "生成 SSH 客户端配置",
     `
       <div class="grid-2">
         <div class="field"><label>Host 别名</label><input id="sc-alias" type="text" value="${esc(defaultAlias || `upanel-${username}`)}" /></div>
@@ -239,34 +399,32 @@ function openSshConfigModal({ username, defaultAlias, defaultIdentityFile, defau
       </div>
       <div class="field"><label>私钥路径 (IdentityFile)</label><input id="sc-id" type="text" value="${esc(defaultIdentityFile || "~/.ssh/id_ed25519")}" /></div>
       <div class="field">
-        <label for="sc-priv">私钥内容（可选；仅在浏览器本地拼入下方一键命令，不会上传服务器）</label>
-        <textarea id="sc-priv" class="code-input" style="min-height:90px" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----&#10;...&#10;-----END OPENSSH PRIVATE KEY-----">${esc(defaultPrivateKey)}</textarea>
+        <label for="sc-priv">私钥内容（可选，填写后包含在下方一键配置命令中）</label>
+        <textarea id="sc-priv" class="code-input" style="min-height:84px" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----&#10;...&#10;-----END OPENSSH PRIVATE KEY-----">${esc(defaultPrivateKey)}</textarea>
       </div>
       <div class="field">
         <div class="row-between"><label style="margin:0">~/.ssh/config 片段</label>
           <div class="row">
-            <button type="button" class="btn btn-sm" id="sc-copy">复制 config</button>
-            <button type="button" class="btn btn-sm" id="sc-dl">下载文件</button>
+            <button type="button" class="btn btn-xs" id="sc-copy">复制</button>
+            <button type="button" class="btn btn-xs" id="sc-dl">下载</button>
           </div>
         </div>
         <div id="sc-preview" class="code-box"></div>
       </div>
       <div class="field">
         <div class="tabs" style="margin-bottom:8px">
-          <button type="button" class="tab-btn active" data-sc-os="sh">macOS / Linux 一键命令</button>
+          <button type="button" class="tab-btn active" data-sc-os="sh">macOS / Linux</button>
           <button type="button" class="tab-btn" data-sc-os="ps">Windows PowerShell</button>
         </div>
-        <div id="sc-cmd" class="code-box small" style="max-height:190px"></div>
-        <div class="row" style="margin-top:6px">
-          <button type="button" class="btn btn-sm btn-primary" id="sc-copy-cmd">复制一键命令</button>
+        <div id="sc-cmd" class="terminal-box" style="max-height:180px"></div>
+        <div class="row-between" style="margin-top:8px">
           <span id="sc-hint" class="muted small"></span>
+          <button type="button" class="btn btn-sm btn-primary" id="sc-copy-cmd">复制一键命令</button>
         </div>
-      </div>
-      <div class="row" style="justify-content:flex-end">
-        <button type="button" class="btn" id="sc-close">完成</button>
       </div>
     `,
     {
+      size: "lg",
       onMount: (body) => {
         let osTab = "sh";
         let curCfg = "";
@@ -290,8 +448,8 @@ function openSshConfigModal({ username, defaultAlias, defaultIdentityFile, defau
           document.getElementById("sc-preview").textContent = curCfg;
           document.getElementById("sc-cmd").textContent = osTab === "sh" ? curCmds.sh : curCmds.ps;
           document.getElementById("sc-hint").textContent = hasPriv
-            ? "已内嵌私钥（umask 077 写入并 chmod 600）；注意粘贴含私钥命令可能留存在本地 shell 历史中。"
-            : "未填写私钥，命令仅追加 ~/.ssh/config。";
+            ? "命令将写入私钥文件并追加客户端配置"
+            : "命令将追加 Host 配置至 ~/.ssh/config";
         };
         ["sc-alias", "sc-host", "sc-user", "sc-port", "sc-id", "sc-priv"].forEach((id) => {
           document.getElementById(id).oninput = refresh;
@@ -307,7 +465,6 @@ function openSshConfigModal({ username, defaultAlias, defaultIdentityFile, defau
         document.getElementById("sc-copy").onclick = () => copyText(curCfg);
         document.getElementById("sc-dl").onclick = () => downloadText("ssh_config", curCfg);
         document.getElementById("sc-copy-cmd").onclick = () => copyText(osTab === "sh" ? curCmds.sh : curCmds.ps);
-        document.getElementById("sc-close").onclick = closeModal;
       },
     }
   );
@@ -315,10 +472,10 @@ function openSshConfigModal({ username, defaultAlias, defaultIdentityFile, defau
 
 function openGeneratedKeyResultModal(res, username) {
   openModal(
-    "SSH 密钥对已生成（仅展示一次）",
+    "SSH 密钥对已生成",
     `
-      <p class="small" style="color:var(--warning);margin-top:0">
-        私钥<strong>不会</strong>保存在服务器或数据库中，关闭此窗口后将无法再次查看。请立即下载私钥或复制下方一键命令。
+      <p class="small muted" style="margin-top:0">
+        请下载私钥或使用下方一键配置命令完成本地配置；关闭窗口后无法再次查看此私钥。
       </p>
       <div class="row-between" style="margin-bottom:10px">
         <span class="mono small muted">${esc(res.key.fingerprint)}</span>
@@ -328,41 +485,42 @@ function openGeneratedKeyResultModal(res, username) {
         </div>
       </div>
       <div class="field">
-        <label>私钥内容 (OpenSSH PEM，已预填至下方一键命令)</label>
-        <textarea class="code-input" style="min-height:100px" readonly>${esc(res.private_key)}</textarea>
+        <label>私钥 (OpenSSH PEM)</label>
+        <textarea class="code-input" style="min-height:92px" readonly>${esc(res.private_key)}</textarea>
       </div>
       <div class="grid-2">
         <div class="field"><label>Host 别名</label><input id="gk-alias" type="text" value="${esc(res.host_alias)}" /></div>
-        <div class="field"><label>私钥路径 (IdentityFile)</label><input id="gk-idf" type="text" value="~/.ssh/${esc(res.filename)}" /></div>
+        <div class="field"><label>本地私钥路径</label><input id="gk-idf" type="text" value="~/.ssh/${esc(res.filename)}" /></div>
       </div>
       <div class="field">
-        <div class="row-between"><label style="margin:0">~/.ssh/config 片段</label>
+        <div class="row-between"><label style="margin:0">~/.ssh/config</label>
           <div class="row">
-            <button type="button" class="btn btn-sm" id="gk-copy-cfg">复制 config</button>
-            <button type="button" class="btn btn-sm" id="gk-dl-cfg">下载 config</button>
+            <button type="button" class="btn btn-xs" id="gk-copy-cfg">复制</button>
+            <button type="button" class="btn btn-xs" id="gk-dl-cfg">下载</button>
           </div>
         </div>
         <div id="gk-cfg" class="code-box"></div>
       </div>
       <div class="field">
         <div class="row-between" style="margin-bottom:6px">
-          <label class="inline-check"><input type="checkbox" id="gk-embed" checked /> 一键命令直接写入私钥（无需先下载文件）</label>
+          <label class="inline-check"><input type="checkbox" id="gk-embed" checked /> 一键命令包含私钥写入</label>
         </div>
         <div class="tabs" style="margin-bottom:8px">
-          <button type="button" class="tab-btn active" data-gk-os="sh">macOS / Linux 一键配置</button>
+          <button type="button" class="tab-btn active" data-gk-os="sh">macOS / Linux</button>
           <button type="button" class="tab-btn" data-gk-os="ps">Windows PowerShell</button>
         </div>
-        <div id="gk-setup" class="code-box small" style="max-height:190px"></div>
-        <div class="row" style="margin-top:6px">
-          <button type="button" class="btn btn-sm btn-primary" id="gk-copy-setup">复制一键命令</button>
+        <div id="gk-setup" class="terminal-box" style="max-height:180px"></div>
+        <div class="row-between" style="margin-top:8px">
           <span id="gk-hint" class="muted small"></span>
+          <button type="button" class="btn btn-sm btn-primary" id="gk-copy-setup">复制一键命令</button>
         </div>
       </div>
-      <div class="row" style="justify-content:flex-end">
-        <button type="button" class="btn" id="gk-done">我已保存私钥，关闭</button>
+      <div class="row" style="justify-content:flex-end;margin-top:8px">
+        <button type="button" class="btn" id="gk-done">完成并关闭</button>
       </div>
     `,
     {
+      size: "lg",
       backdropClose: false,
       onMount: (body) => {
         let osTab = "sh";
@@ -384,8 +542,8 @@ function openGeneratedKeyResultModal(res, username) {
           document.getElementById("gk-cfg").textContent = curCfg;
           document.getElementById("gk-setup").textContent = osTab === "sh" ? curCmds.sh : curCmds.ps;
           document.getElementById("gk-hint").textContent = embedKey
-            ? "直接粘贴到本地终端即可写入私钥（0600）、追加 config 并连接；注意可能记入本地 shell 历史。"
-            : "请先点击上方「下载私钥」保存到 Downloads，再在本地终端运行此命令。";
+            ? "在本地终端粘贴即可完成私钥写入、配置追加并连接"
+            : "请先下载私钥文件至 Downloads 目录，再运行此命令";
         };
         document.getElementById("gk-alias").oninput = refresh;
         document.getElementById("gk-idf").oninput = refresh;
@@ -409,96 +567,12 @@ function openGeneratedKeyResultModal(res, username) {
   );
 }
 
-function openModal(title, bodyHtml, { onMount, onClose = null, backdropClose = true } = {}) {
-  state.modalOnClose = null;
-  modalRoot.innerHTML = `
-    <div class="modal-card">
-      <div class="row-between" style="margin-bottom:10px">
-        <h3 style="margin:0">${esc(title)}</h3>
-        <button class="btn btn-sm btn-ghost" id="modal-close-x" aria-label="关闭">✕</button>
-      </div>
-      <div id="modal-body">${bodyHtml}</div>
-    </div>
-  `;
-  modalRoot.classList.remove("hidden");
-  state.modalOnClose = onClose;
-  document.getElementById("modal-close-x").onclick = closeModal;
-  modalRoot.onclick = (e) => {
-    if (backdropClose && e.target === modalRoot) closeModal();
-  };
-  if (onMount) onMount(document.getElementById("modal-body"));
-}
-
-function closeModal() {
-  if (state.activeJobPoller) {
-    clearInterval(state.activeJobPoller);
-    state.activeJobPoller = null;
-  }
-  const cb = state.modalOnClose;
-  state.modalOnClose = null;
-  modalRoot.classList.add("hidden");
-  modalRoot.innerHTML = "";
-  if (cb) cb();
-}
-
-function openJobModal(jobId, title, onDone) {
-  openModal(
-    title,
-    `
-      <div class="row-between" style="margin-bottom:8px">
-        <span class="mono muted">Job: ${esc(jobId.slice(0, 12))}</span>
-        <span id="job-modal-status">${statusBadge("queued")}</span>
-      </div>
-      <div id="job-modal-log" class="code-box" style="min-height:140px;max-height:380px">等待 worker 执行…</div>
-      <div class="row" style="justify-content:flex-end;margin-top:12px">
-        <button class="btn btn-primary" id="job-modal-ok" disabled>完成</button>
-      </div>
-    `,
-    {
-      onMount: () => {
-        const okBtn = document.getElementById("job-modal-ok");
-        okBtn.onclick = () => {
-          closeModal();
-          if (onDone) onDone();
-        };
-        const poll = async () => {
-          try {
-            const { job } = await api(`/api/jobs/${encodeURIComponent(jobId)}`);
-            const stEl = document.getElementById("job-modal-status");
-            const logEl = document.getElementById("job-modal-log");
-            if (!stEl || !logEl) return;
-            stEl.innerHTML = statusBadge(job.status);
-            const combined = [job.output_log, job.error_message ? `ERROR: ${job.error_message}` : ""]
-              .filter(Boolean)
-              .join("\n\n");
-            logEl.textContent = combined || "正在执行中，请稍候…";
-            logEl.scrollTop = logEl.scrollHeight;
-            if (job.status === "succeeded" || job.status === "failed") {
-              clearInterval(state.activeJobPoller);
-              state.activeJobPoller = null;
-              okBtn.disabled = false;
-              toast(
-                job.status === "succeeded" ? `${title} 完成` : `${title} 失败：${job.error_message}`,
-                job.status === "succeeded" ? "ok" : "err"
-              );
-            }
-          } catch (err) {
-            clearInterval(state.activeJobPoller);
-            state.activeJobPoller = null;
-            okBtn.disabled = false;
-            toast(err.message, "err");
-          }
-        };
-        poll();
-        state.activeJobPoller = setInterval(poll, 1500);
-      },
-    }
-  );
-}
-
+/* Theme & Routing */
 function toggleTheme() {
   const cur = document.documentElement.getAttribute("data-theme");
-  const next = cur === "dark" ? "light" : "dark";
+  const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+  const isDark = cur ? cur === "dark" : prefersDark;
+  const next = isDark ? "light" : "dark";
   document.documentElement.setAttribute("data-theme", next);
   localStorage.setItem("upanel_theme", next);
 }
@@ -514,9 +588,12 @@ function renderLogin() {
   appEl.innerHTML = `
     <div class="auth-wrap">
       <form class="auth-card" id="login-form">
-        <div class="brand" style="margin-bottom:14px"><span class="brand-dot"></span> upanel</div>
-        <h1>登录门户</h1>
-        <p class="sub">使用独立门户账号登录管理 SSH 密钥、反向代理、Docker 与 agy-cli。</p>
+        <div class="brand" style="margin-bottom:18px">
+          <span class="brand-mark">U</span>
+          <span>upanel</span>
+        </div>
+        <h1>登录工作台</h1>
+        <p class="sub">管理 SSH 密钥、反向代理、容器与开发工具。</p>
         <div class="field">
           <label for="l-user">用户名</label>
           <input id="l-user" type="text" autocomplete="username" required />
@@ -526,7 +603,7 @@ function renderLogin() {
           <input id="l-pass" type="password" autocomplete="current-password" required />
         </div>
         <div id="login-err" class="small" style="color:var(--danger);margin-bottom:10px"></div>
-        <button class="btn btn-primary" style="width:100%;justify-content:center" type="submit">登录</button>
+        <button class="btn btn-primary" style="width:100%" type="submit">登录</button>
       </form>
     </div>
   `;
@@ -552,7 +629,7 @@ function renderLogin() {
 }
 
 async function renderActivate(token) {
-  appEl.innerHTML = `<div class="center-loading">正在校验一次性激活链接…</div>`;
+  appEl.innerHTML = `<div class="center-loading"><div class="spinner"></div><span>正在验证链接…</span></div>`;
   let info;
   try {
     info = await api(`/api/auth/activate/${encodeURIComponent(token)}`);
@@ -562,10 +639,13 @@ async function renderActivate(token) {
         <div class="auth-card">
           <h1>链接无效或已过期</h1>
           <p class="sub">${esc(err.message)}</p>
-          <button class="btn btn-primary" onclick="location.hash='#/login'">返回登录</button>
+          <button class="btn btn-primary" id="act-back-login">返回登录</button>
         </div>
       </div>
     `;
+    document.getElementById("act-back-login").onclick = () => {
+      location.hash = "#/login";
+    };
     return;
   }
 
@@ -573,14 +653,14 @@ async function renderActivate(token) {
   appEl.innerHTML = `
     <div class="auth-wrap">
       <form class="auth-card" id="act-form">
-        <div class="brand" style="margin-bottom:14px"><span class="brand-dot"></span> upanel</div>
-        <h1>${isReset ? "重置门户密码" : "激活你的账号"}</h1>
-        <p class="sub">
-          账号：<span class="mono">${esc(info.username)}</span>
-          （Linux 系统账号保持无密码纯 SSH 密钥登录）
-        </p>
+        <div class="brand" style="margin-bottom:18px">
+          <span class="brand-mark">U</span>
+          <span>upanel</span>
+        </div>
+        <h1>${isReset ? "重置密码" : "激活账号"}</h1>
+        <p class="sub">账号：<span class="mono">${esc(info.username)}</span></p>
         <div class="field">
-          <label for="a-pass">设置门户密码（至少 10 位）</label>
+          <label for="a-pass">设置登录密码（至少 10 位）</label>
           <input id="a-pass" type="password" minlength="10" required autocomplete="new-password" />
         </div>
         <div class="field">
@@ -592,17 +672,17 @@ async function renderActivate(token) {
             ? ""
             : `
         <div class="field">
-          <label for="a-key">SSH 公钥（可选，激活后即可 SSH 登录）</label>
-          <textarea id="a-key" rows="3" placeholder="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA... user@laptop"></textarea>
+          <label for="a-key">SSH 公钥（可选）</label>
+          <textarea id="a-key" rows="3" class="mono" placeholder="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA... user@host"></textarea>
         </div>
         <div class="field">
-          <label for="a-title">密钥备注名（可选）</label>
-          <input id="a-title" type="text" placeholder="MacBook / Laptop" />
+          <label for="a-title">密钥名称（可选）</label>
+          <input id="a-title" type="text" placeholder="MacBook" />
         </div>`
         }
         <div id="act-err" class="small" style="color:var(--danger);margin-bottom:10px"></div>
-        <button class="btn btn-primary" style="width:100%;justify-content:center" type="submit">
-          ${isReset ? "保存新密码并登录" : "完成激活并登录"}
+        <button class="btn btn-primary" style="width:100%" type="submit">
+          ${isReset ? "保存并登录" : "完成激活"}
         </button>
       </form>
     </div>
@@ -629,7 +709,7 @@ async function renderActivate(token) {
         },
       });
       applySession(data);
-      toast(isReset ? "密码已更新" : "账号激活成功");
+      toast(isReset ? "密码已更新" : "账号已激活");
       location.hash = "/";
       await renderShell();
     } catch (err) {
@@ -656,63 +736,65 @@ async function renderShell() {
     ["overview", "概览"],
     ["ssh", "SSH 密钥"],
     ["routes", "反向代理"],
-    ["docker", "Docker (Rootless)"],
-    ["agy", "agy-cli 托管"],
+    ["docker", "Docker 容器"],
+    ["agy", "Antigravity CLI"],
   ];
   const adminNav = [
-    ["admin-users", "用户出入站"],
+    ["admin-users", "用户管理"],
     ["admin-domains", "域名与证书"],
-    ["admin-settings", "全局配置与审计"],
+    ["admin-settings", "系统与审计"],
   ];
 
   const banner = state.impersonate
     ? `
       <div class="impersonate-banner">
-        <span>正在以管理员身份代管用户：<span class="mono">${esc(state.impersonate)}</span></span>
-        <button class="btn btn-sm" id="exit-impersonate">返回管理员控制台</button>
+        <span>当前视角：代管用户 <strong class="mono">${esc(state.impersonate)}</strong></span>
+        <button class="btn btn-sm" id="exit-impersonate">退出代管</button>
       </div>`
     : "";
 
   appEl.innerHTML = `
     <header class="topbar">
       <div class="brand">
-        <span class="brand-dot"></span>
+        <span class="brand-mark">U</span>
         <span>upanel</span>
-        <span class="muted small mono">${esc(state.portalFqdn)}</span>
+        ${state.portalFqdn ? `<span class="domain-pill">${esc(state.portalFqdn)}</span>` : ""}
       </div>
       <div class="topbar-actions">
-        <span class="small">${esc(state.me.username)}</span>
-        ${roleBadge(state.me.role)}
-        <button class="btn btn-sm" id="btn-theme">明暗</button>
-        <button class="btn btn-sm" id="btn-chpw">改密</button>
+        <span class="user-pill">
+          <span class="mono">${esc(state.me.username)}</span>
+          ${roleBadge(state.me.role)}
+        </span>
+        <button class="btn btn-sm" id="btn-theme" title="切换明暗主题">主题</button>
+        <button class="btn btn-sm" id="btn-chpw">密码</button>
         <button class="btn btn-sm" id="btn-logout">退出</button>
       </div>
     </header>
     ${banner}
     <div class="layout">
       <nav class="sidebar">
-        <div class="nav-group-label">${state.impersonate ? `代管: ${esc(state.impersonate)}` : "我的工作台"}</div>
+        <div class="nav-group-label">${state.impersonate ? `用户 · ${esc(state.impersonate)}` : "工作台"}</div>
         ${userNav
           .map(
             ([id, label]) =>
-              `<button class="nav-btn ${state.section === id ? "active" : ""}" data-nav="${id}">${label}</button>`
+              `<button class="nav-btn ${state.section === id ? "active" : ""}" data-nav="${id}">${ICONS[id] || ""}<span>${label}</span></button>`
           )
           .join("")}
         ${
           isAdmin()
             ? `
-          <div class="nav-group-label">管理员控制台</div>
+          <div class="nav-group-label">管理</div>
           ${adminNav
             .map(
               ([id, label]) =>
-                `<button class="nav-btn ${state.section === id ? "active" : ""}" data-nav="${id}">${label}</button>`
+                `<button class="nav-btn ${state.section === id ? "active" : ""}" data-nav="${id}">${ICONS[id] || ""}<span>${label}</span></button>`
             )
             .join("")}`
             : ""
         }
       </nav>
       <main class="main-col" id="main-col">
-        <div class="card muted">加载中…</div>
+        <div class="card muted"><div class="row"><div class="spinner"></div><span>加载中…</span></div></div>
       </main>
     </div>
   `;
@@ -755,18 +837,19 @@ async function renderShell() {
 
 function openChangePasswordModal() {
   openModal(
-    "修改门户密码",
+    "修改密码",
     `
       <form id="chpw-form">
         <div class="field"><label>当前密码</label><input type="password" id="cp-old" required /></div>
         <div class="field"><label>新密码（至少 10 位）</label><input type="password" id="cp-new" minlength="10" required /></div>
         <div class="row" style="justify-content:flex-end">
           <button type="button" class="btn" id="cp-cancel">取消</button>
-          <button type="submit" class="btn btn-primary">更新密码</button>
+          <button type="submit" class="btn btn-primary">保存</button>
         </div>
       </form>
     `,
     {
+      size: "sm",
       onMount: () => {
         document.getElementById("cp-cancel").onclick = closeModal;
         document.getElementById("chpw-form").onsubmit = async (e) => {
@@ -825,93 +908,123 @@ async function renderSection() {
         break;
     }
   } catch (err) {
-    main.innerHTML = `<div class="card"><h3 style="color:var(--danger)">加载失败</h3><p>${esc(err.message)}</p></div>`;
+    main.innerHTML = `<div class="card"><h3 style="color:var(--danger)">加载失败</h3><p class="muted" style="margin:0">${esc(err.message)}</p></div>`;
   }
 }
 
+/* 1. Overview */
 async function viewOverview(main) {
   const u = state.targetProfile;
   const sshCmd = `ssh ${u.username}@${state.sshHost}`;
   const portText = u.port_start ? `${u.port_start} – ${u.port_end}` : "未分配";
   main.innerHTML = `
     <div class="page-head">
-      <h2>账号概览</h2>
-      ${statusBadge(u.status)}
+      <div class="page-title-group">
+        <h2>概览 ${statusBadge(u.status)}</h2>
+        <p class="page-sub">家目录 <span class="mono">${esc(u.home_dir)}</span></p>
+      </div>
     </div>
     <div class="grid-4">
-      <div class="stat-card"><div class="stat-label">用户名</div><div class="stat-value mono">${esc(u.username)}</div></div>
-      <div class="stat-card"><div class="stat-label">专属端口段</div><div class="stat-value mono">${esc(portText)}</div></div>
-      <div class="stat-card"><div class="stat-label">Rootless Docker</div><div class="stat-value">${statusBadge(u.docker_status)}</div></div>
-      <div class="stat-card"><div class="stat-label">agy-cli</div><div class="stat-value">${statusBadge(u.agy_status)}</div></div>
+      <div class="stat-card"><div class="stat-label">账号</div><div class="stat-value mono">${esc(u.username)}</div></div>
+      <div class="stat-card"><div class="stat-label">可用端口段</div><div class="stat-value mono">${esc(portText)}</div></div>
+      <div class="stat-card"><div class="stat-label">Docker</div><div class="stat-value">${statusBadge(u.docker_status)}</div></div>
+      <div class="stat-card"><div class="stat-label">Antigravity CLI</div><div class="stat-value">${statusBadge(u.agy_status)}</div></div>
     </div>
     <div class="card">
-      <h3>快速连接</h3>
-      <div class="row-between" style="margin-bottom:10px">
+      <h3>SSH 连接</h3>
+      <div class="row-between">
         <div class="code-box" style="flex:1">${esc(sshCmd)}</div>
-        <button class="btn" id="copy-ssh">复制命令</button>
-        <button class="btn" id="ov-ssh-cfg">生成 ~/.ssh/config</button>
+        <div class="row">
+          <button class="btn" id="copy-ssh">复制命令</button>
+          <button class="btn" id="ov-ssh-cfg">生成客户端配置</button>
+        </div>
       </div>
-      <p class="muted small" style="margin:0">
-        家目录：<span class="mono">${esc(u.home_dir)}</span> · 本机 SSH 仅允许公钥登录，请在「SSH 密钥」页面托管公钥。
-      </p>
+    </div>
+    <div class="grid-3">
+      <div class="card">
+        <h3>SSH 密钥</h3>
+        <p class="muted small" style="margin:0 0 12px">管理公钥或一键生成密钥对与客户端配置。</p>
+        <button class="btn btn-sm" data-goto="ssh">前往管理 →</button>
+      </div>
+      <div class="card">
+        <h3>Docker 容器</h3>
+        <p class="muted small" style="margin:0 0 12px">管理独立守护进程下的容器、镜像与虚拟网络。</p>
+        <button class="btn btn-sm" data-goto="docker">前往管理 →</button>
+      </div>
+      <div class="card">
+        <h3>反向代理</h3>
+        <p class="muted small" style="margin:0 0 12px">将本地容器或服务端口绑定至子域名或自定义域名。</p>
+        <button class="btn btn-sm" data-goto="routes">前往管理 →</button>
+      </div>
     </div>
   `;
   document.getElementById("copy-ssh").onclick = () => copyText(sshCmd);
-  document.getElementById("ov-ssh-cfg").onclick = () =>
-    openSshConfigModal({ username: u.username });
+  document.getElementById("ov-ssh-cfg").onclick = () => openSshConfigModal({ username: u.username });
+  main.querySelectorAll("[data-goto]").forEach((b) => {
+    b.onclick = async () => {
+      state.section = b.dataset.goto;
+      await renderShell();
+    };
+  });
 }
 
+/* 2. SSH Keys */
 async function viewSshKeys(main) {
   const { keys } = await api(`/api/users/${targetSlug()}/ssh-keys`);
   const admin = isAdmin();
   main.innerHTML = `
     <div class="page-head">
-      <h2>SSH 公钥托管</h2>
+      <div class="page-title-group">
+        <h2>SSH 密钥</h2>
+        <p class="page-sub">管理用于登录 <span class="mono">${esc(state.targetProfile.username)}@${esc(state.sshHost)}</span> 的公钥</p>
+      </div>
       <div class="row">
-        <button class="btn" id="btn-ssh-cfg">生成 ~/.ssh/config</button>
-        <button class="btn" id="btn-gen-key">+ 生成密钥对 (keygen)</button>
+        <button class="btn" id="btn-ssh-cfg">客户端配置</button>
+        <button class="btn" id="btn-gen-key">+ 生成密钥对</button>
         <button class="btn btn-primary" id="btn-add-key">+ 添加公钥</button>
       </div>
     </div>
-    <div class="card">
-      <p class="muted small" style="margin-top:0">
-        所有公钥集中写入系统只读目录 <span class="mono">/etc/ssh/authorized_keys.d/%u</span>，带锁图标的密钥由管理员锁定。
-      </p>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>备注名</th><th>类型</th><th>指纹</th><th>添加时间</th><th>操作</th></tr></thead>
-          <tbody>
-            ${
-              keys.length === 0
-                ? `<tr><td colspan="5" class="muted">暂无托管公钥</td></tr>`
-                : keys
-                    .map(
-                      (k) => `
-              <tr>
-                <td>
-                  ${esc(k.title)}
-                  ${k.locked_by_admin ? `<span class="badge badge-warning" title="管理员锁定">已锁定</span>` : ""}
-                </td>
-                <td class="mono small">${esc(k.key_type)}</td>
-                <td class="mono small">${esc(k.fingerprint)}</td>
-                <td class="small muted">${esc(fmtTime(k.created_at))}</td>
-                <td>
-                  <div class="row">
-                    ${
-                      admin
-                        ? `<button class="btn btn-sm" data-lock-key="${k.id}" data-locked="${k.locked_by_admin ? 1 : 0}">${k.locked_by_admin ? "解锁" : "锁定"}</button>`
-                        : ""
-                    }
-                    <button class="btn btn-sm btn-danger" data-del-key="${k.id}" ${k.locked_by_admin && !admin ? "disabled" : ""}>删除</button>
-                  </div>
-                </td>
-              </tr>`
-                    )
-                    .join("")
-            }
-          </tbody>
-        </table>
-      </div>
+    <div class="card card-tight">
+      ${
+        keys.length === 0
+          ? `<div class="empty-state">
+               <div class="empty-state-title">暂未添加 SSH 公钥</div>
+               <div class="small">添加现有公钥，或直接生成新密钥对与本地连接配置。</div>
+             </div>`
+          : `<div class="table-wrap">
+               <table>
+                 <thead><tr><th>名称</th><th>类型</th><th>指纹</th><th>添加时间</th><th>操作</th></tr></thead>
+                 <tbody>
+                   ${keys
+                     .map(
+                       (k) => `
+                     <tr>
+                       <td>
+                         <div class="row" style="gap:6px">
+                           <span style="font-weight:600">${esc(k.title)}</span>
+                           ${k.locked_by_admin ? `<span class="badge badge-warning">锁定</span>` : ""}
+                         </div>
+                       </td>
+                       <td class="mono small">${esc(k.key_type)}</td>
+                       <td class="mono small muted">${esc(k.fingerprint)}</td>
+                       <td class="small muted">${esc(fmtTime(k.created_at))}</td>
+                       <td>
+                         <div class="row">
+                           ${
+                             admin
+                               ? `<button class="btn btn-sm" data-lock-key="${k.id}" data-locked="${k.locked_by_admin ? 1 : 0}">${k.locked_by_admin ? "解锁" : "锁定"}</button>`
+                               : ""
+                           }
+                           <button class="btn btn-sm btn-danger-outline" data-del-key="${k.id}" data-key-title="${esc(k.title)}" ${k.locked_by_admin && !admin ? "disabled" : ""}>删除</button>
+                         </div>
+                       </td>
+                     </tr>`
+                     )
+                     .join("")}
+                 </tbody>
+               </table>
+             </div>`
+      }
     </div>
   `;
 
@@ -921,16 +1034,14 @@ async function viewSshKeys(main) {
   document.getElementById("btn-gen-key").onclick = () => {
     const uname = state.targetProfile.username;
     openModal(
-      "使用 ssh-keygen 生成密钥对",
+      "生成 SSH 密钥对",
       `
         <form id="gen-key-form">
-          <p class="small muted" style="margin-top:0">
-            由宿主机 <span class="mono">ssh-keygen</span> 在隔离临时目录生成：公钥自动托管并同步生效，私钥仅通过本次 HTTPS 响应返回一次，<strong>绝不落盘保存</strong>。
-          </p>
+          <p class="small muted" style="margin-top:0">生成后公钥立即同步生效，下一步可下载私钥或复制一键配置命令。</p>
           <div class="grid-2">
-            <div class="field"><label>备注名（可选）</label><input id="gkf-title" type="text" placeholder="MacBook / Laptop" /></div>
+            <div class="field"><label>名称（可选）</label><input id="gkf-title" type="text" placeholder="MacBook" /></div>
             <div class="field">
-              <label>密钥算法</label>
+              <label>算法</label>
               <select id="gkf-type">
                 <option value="ed25519" selected>Ed25519（推荐）</option>
                 <option value="rsa">RSA 4096</option>
@@ -939,17 +1050,17 @@ async function viewSshKeys(main) {
             </div>
           </div>
           <div class="grid-2">
-            <div class="field"><label>SSH Config Host 别名</label><input id="gkf-alias" type="text" value="upanel-${esc(uname)}" pattern="[A-Za-z0-9._-]{1,64}" required /></div>
-            <div class="field"><label>私钥保护口令（可选，留空无口令）</label><input id="gkf-pass" type="password" autocomplete="new-password" /></div>
+            <div class="field"><label>Host 别名</label><input id="gkf-alias" type="text" value="upanel-${esc(uname)}" pattern="[A-Za-z0-9._-]{1,64}" required /></div>
+            <div class="field"><label>私钥口令（可选）</label><input id="gkf-pass" type="password" autocomplete="new-password" placeholder="留空为无口令" /></div>
           </div>
           ${
             admin
-              ? `<div class="field"><label class="inline-check"><input type="checkbox" id="gkf-lock" /> 管理员锁定（普通用户不可删除）</label></div>`
+              ? `<div class="field"><label class="inline-check"><input type="checkbox" id="gkf-lock" /> 锁定密钥（禁止用户自行删除）</label></div>`
               : ""
           }
           <div class="row" style="justify-content:flex-end">
             <button type="button" class="btn" id="gkf-cancel">取消</button>
-            <button type="submit" class="btn btn-primary" id="gkf-submit">立即生成并托管公钥</button>
+            <button type="submit" class="btn btn-primary" id="gkf-submit">生成密钥对</button>
           </div>
         </form>
       `,
@@ -960,7 +1071,7 @@ async function viewSshKeys(main) {
             e.preventDefault();
             const btn = document.getElementById("gkf-submit");
             btn.disabled = true;
-            btn.textContent = "正在生成…";
+            btn.textContent = "生成中…";
             try {
               const res = await api(`/api/users/${targetSlug()}/ssh-keys/generate`, {
                 method: "POST",
@@ -972,12 +1083,12 @@ async function viewSshKeys(main) {
                   locked_by_admin: Boolean(document.getElementById("gkf-lock")?.checked),
                 },
               });
-              toast("密钥对已生成并同步公钥");
+              toast("密钥对已生成");
               await viewSshKeys(main);
               openGeneratedKeyResultModal(res, uname);
             } catch (err) {
               btn.disabled = false;
-              btn.textContent = "立即生成并托管公钥";
+              btn.textContent = "生成密钥对";
               toast(err.message, "err");
             }
           };
@@ -991,19 +1102,19 @@ async function viewSshKeys(main) {
       "添加 SSH 公钥",
       `
         <form id="add-key-form">
-          <div class="field"><label>备注名</label><input id="ak-title" type="text" placeholder="My Laptop" /></div>
+          <div class="field"><label>名称</label><input id="ak-title" type="text" placeholder="My Laptop" /></div>
           <div class="field">
-            <label>公钥内容（单行，不含 command= 等选项）</label>
+            <label>公钥内容</label>
             <textarea id="ak-pub" rows="4" class="mono" required placeholder="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA..."></textarea>
           </div>
           ${
             admin
-              ? `<div class="field"><label class="inline-check"><input type="checkbox" id="ak-lock" /> 管理员锁定（普通用户不可删除）</label></div>`
+              ? `<div class="field"><label class="inline-check"><input type="checkbox" id="ak-lock" /> 锁定密钥（禁止用户自行删除）</label></div>`
               : ""
           }
           <div class="row" style="justify-content:flex-end">
             <button type="button" class="btn" id="ak-cancel">取消</button>
-            <button type="submit" class="btn btn-primary">添加并同步</button>
+            <button type="submit" class="btn btn-primary">保存</button>
           </div>
         </form>
       `,
@@ -1021,7 +1132,7 @@ async function viewSshKeys(main) {
                   locked_by_admin: Boolean(document.getElementById("ak-lock")?.checked),
                 },
               });
-              toast("公钥已添加并同步");
+              toast("公钥已添加");
               closeModal();
               await viewSshKeys(main);
             } catch (err) {
@@ -1035,7 +1146,13 @@ async function viewSshKeys(main) {
 
   main.querySelectorAll("[data-del-key]").forEach((btn) => {
     btn.onclick = async () => {
-      if (!confirm("确认删除此 SSH 公钥？删除后对应私钥将立即无法登录。")) return;
+      const { confirmed } = await confirmModal({
+        title: "删除 SSH 公钥",
+        message: `确认移除密钥「${btn.dataset.keyTitle}」？`,
+        confirmText: "删除",
+        danger: true,
+      });
+      if (!confirmed) return;
       try {
         await api(`/api/users/${targetSlug()}/ssh-keys/${btn.dataset.delKey}`, { method: "DELETE" });
         toast("已删除公钥");
@@ -1063,141 +1180,150 @@ async function viewSshKeys(main) {
   });
 }
 
+/* 3. Reverse Proxy Routes */
+async function openCreateRouteModal({ prefillPort = null, onCreated } = {}) {
+  const u = state.targetProfile;
+  const { domains } = await api("/api/domains");
+  let kind = domains.length > 0 ? "subdomain" : "custom";
+  const defaultPort = prefillPort || u.port_start || 20000;
+
+  openModal(
+    "新建反向代理路由",
+    `
+      <div class="tabs">
+        <button type="button" class="tab-btn ${kind === "subdomain" ? "active" : ""}" data-rk="subdomain">平台子域名</button>
+        <button type="button" class="tab-btn ${kind === "custom" ? "active" : ""}" data-rk="custom">自定义域名</button>
+      </div>
+      <form id="route-form">
+        <div id="rk-sub-fields" class="${kind === "subdomain" ? "" : "hidden"}">
+          <div class="grid-2">
+            <div class="field"><label>子域名前缀</label><input id="rf-label" type="text" placeholder="app" /></div>
+            <div class="field">
+              <label>基础域名</label>
+              <select id="rf-bd">
+                ${domains.map((d) => `<option value="${d.id}">.${esc(d.domain)}</option>`).join("")}
+              </select>
+            </div>
+          </div>
+        </div>
+        <div id="rk-custom-fields" class="${kind === "custom" ? "" : "hidden"}">
+          <div class="field">
+            <label>完整域名（请先将 DNS A 记录指向本机）</label>
+            <input id="rf-custom" type="text" placeholder="app.yourdomain.com" />
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="field">
+            <label>本地上游端口 (${esc(u.port_start)}–${esc(u.port_end)})</label>
+            <input id="rf-port" type="number" min="${esc(u.port_start)}" max="${esc(u.port_end)}" value="${esc(defaultPort)}" required />
+          </div>
+          <div class="field">
+            <label>请求体上限</label>
+            <input id="rf-body" type="text" value="100m" required />
+          </div>
+        </div>
+        <div class="field"><label class="inline-check"><input type="checkbox" id="rf-ws" checked /> 支持 WebSocket</label></div>
+        <div class="row" style="justify-content:flex-end">
+          <button type="button" class="btn" id="rf-cancel">取消</button>
+          <button type="submit" class="btn btn-primary">创建路由</button>
+        </div>
+      </form>
+    `,
+    {
+      onMount: (body) => {
+        body.querySelectorAll("[data-rk]").forEach((t) => {
+          t.onclick = () => {
+            kind = t.dataset.rk;
+            body.querySelectorAll("[data-rk]").forEach((x) => x.classList.toggle("active", x === t));
+            document.getElementById("rk-sub-fields").classList.toggle("hidden", kind !== "subdomain");
+            document.getElementById("rk-custom-fields").classList.toggle("hidden", kind !== "custom");
+          };
+        });
+        document.getElementById("rf-cancel").onclick = closeModal;
+        document.getElementById("route-form").onsubmit = async (e) => {
+          e.preventDefault();
+          try {
+            const payload = {
+              kind,
+              target_port: Number(document.getElementById("rf-port").value),
+              client_max_body: document.getElementById("rf-body").value.trim(),
+              websocket: document.getElementById("rf-ws").checked,
+            };
+            if (kind === "subdomain") {
+              payload.base_domain_id = Number(document.getElementById("rf-bd").value);
+              payload.subdomain_label = document.getElementById("rf-label").value.trim();
+            } else {
+              payload.custom_domain = document.getElementById("rf-custom").value.trim();
+            }
+            const res = await api(`/api/users/${targetSlug()}/routes`, { method: "POST", body: payload });
+            toast(`路由 ${res.route.fqdn} 已生效`);
+            closeModal();
+            if (onCreated) await onCreated(res.route);
+          } catch (err) {
+            toast(err.message, "err");
+          }
+        };
+      },
+    }
+  );
+}
+
 async function viewRoutes(main) {
   const u = state.targetProfile;
-  const [{ routes }, { domains }] = await Promise.all([
-    api(`/api/users/${targetSlug()}/routes`),
-    api("/api/domains"),
-  ]);
+  const { routes } = await api(`/api/users/${targetSlug()}/routes`);
   main.innerHTML = `
     <div class="page-head">
-      <h2>Nginx 反向代理</h2>
+      <div class="page-title-group">
+        <h2>反向代理</h2>
+        <p class="page-sub">可用本地端口 <span class="mono">${esc(u.port_start)} – ${esc(u.port_end)}</span></p>
+      </div>
       <button class="btn btn-primary" id="btn-add-route">+ 新建路由</button>
     </div>
-    <div class="card">
-      <p class="muted small" style="margin-top:0">
-        仅允许反代至你专属端口段内的 <span class="mono">127.0.0.1:${esc(u.port_start)}–${esc(u.port_end)}</span>。
-        预配置子域名仅支持单层标签（如 <span class="mono">app.${esc(state.baseDomain || "example.com")}</span>），先到先得。
-      </p>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>域名</th><th>类型</th><th>上游端口</th><th>TLS</th><th>状态</th><th>操作</th></tr></thead>
-          <tbody>
-            ${
-              routes.length === 0
-                ? `<tr><td colspan="6" class="muted">暂无反向代理路由</td></tr>`
-                : routes
-                    .map(
-                      (r) => `
-              <tr>
-                <td class="mono"><a href="${r.cert_status === "inherited" || r.cert_status === "issued" ? "https" : "http"}://${esc(r.fqdn)}" target="_blank" rel="noopener">${esc(r.fqdn)}</a></td>
-                <td class="small">${r.kind === "subdomain" ? "子域名" : "自定义"}</td>
-                <td class="mono">127.0.0.1:${esc(r.target_port)} ${r.websocket ? '<span class="badge">WS</span>' : ""}</td>
-                <td>${statusBadge(r.cert_status)}</td>
-                <td>${r.enabled ? statusBadge("active") : statusBadge("stopped")}</td>
-                <td>
-                  <div class="row">
-                    ${
-                      r.kind === "custom"
-                        ? `<button class="btn btn-sm" data-cert-route="${r.id}">${r.cert_status === "issued" ? "续签证书" : "申请证书"}</button>`
-                        : ""
-                    }
-                    <button class="btn btn-sm" data-toggle-route="${r.id}" data-en="${r.enabled ? 1 : 0}">${r.enabled ? "停用" : "启用"}</button>
-                    <button class="btn btn-sm btn-danger" data-del-route="${r.id}">删除</button>
-                  </div>
-                </td>
-              </tr>`
-                    )
-                    .join("")
-            }
-          </tbody>
-        </table>
-      </div>
+    <div class="card card-tight">
+      ${
+        routes.length === 0
+          ? `<div class="empty-state">
+               <div class="empty-state-title">暂无反向代理路由</div>
+               <div class="small">将运行在本地端口上的 Web 服务或容器绑定到 HTTPS 域名。</div>
+             </div>`
+          : `<div class="table-wrap">
+               <table>
+                 <thead><tr><th>域名</th><th>类型</th><th>上游地址</th><th>证书</th><th>状态</th><th>操作</th></tr></thead>
+                 <tbody>
+                   ${routes
+                     .map(
+                       (r) => `
+                     <tr>
+                       <td class="mono" style="font-weight:600">
+                         <a href="${r.cert_status === "inherited" || r.cert_status === "issued" ? "https" : "http"}://${esc(r.fqdn)}" target="_blank" rel="noopener">${esc(r.fqdn)} ↗</a>
+                       </td>
+                       <td class="small muted">${r.kind === "subdomain" ? "平台子域" : "自定义域"}</td>
+                       <td class="mono small">127.0.0.1:${esc(r.target_port)} ${r.websocket ? '<span class="badge">WS</span>' : ""}</td>
+                       <td>${statusBadge(r.cert_status)}</td>
+                       <td>${r.enabled ? statusBadge("active") : statusBadge("stopped")}</td>
+                       <td>
+                         <div class="row">
+                           ${
+                             r.kind === "custom"
+                               ? `<button class="btn btn-sm" data-cert-route="${r.id}">${r.cert_status === "issued" ? "续签证书" : "申请证书"}</button>`
+                               : ""
+                           }
+                           <button class="btn btn-sm" data-toggle-route="${r.id}" data-en="${r.enabled ? 1 : 0}">${r.enabled ? "停用" : "启用"}</button>
+                           <button class="btn btn-sm btn-danger-outline" data-del-route="${r.id}" data-fqdn="${esc(r.fqdn)}">删除</button>
+                         </div>
+                       </td>
+                     </tr>`
+                     )
+                     .join("")}
+                 </tbody>
+               </table>
+             </div>`
+      }
     </div>
   `;
 
-  document.getElementById("btn-add-route").onclick = () => {
-    let kind = domains.length > 0 ? "subdomain" : "custom";
-    openModal(
-      "新建反向代理路由",
-      `
-        <div class="tabs">
-          <button type="button" class="tab-btn ${kind === "subdomain" ? "active" : ""}" data-rk="subdomain">预配置子域名</button>
-          <button type="button" class="tab-btn ${kind === "custom" ? "active" : ""}" data-rk="custom">自定义域名</button>
-        </div>
-        <form id="route-form">
-          <div id="rk-sub-fields" class="${kind === "subdomain" ? "" : "hidden"}">
-            <div class="grid-2">
-              <div class="field"><label>一级子域名前缀</label><input id="rf-label" type="text" placeholder="blog" /></div>
-              <div class="field">
-                <label>基础域名</label>
-                <select id="rf-bd">
-                  ${domains.map((d) => `<option value="${d.id}">.${esc(d.domain)} (${d.tls_mode})</option>`).join("")}
-                </select>
-              </div>
-            </div>
-          </div>
-          <div id="rk-custom-fields" class="${kind === "custom" ? "" : "hidden"}">
-            <div class="field">
-              <label>自定义完整域名（请先将 A 记录解析到本机）</label>
-              <input id="rf-custom" type="text" placeholder="app.yourdomain.com" />
-            </div>
-          </div>
-          <div class="grid-2">
-            <div class="field">
-              <label>本地监听端口 (${esc(u.port_start)}–${esc(u.port_end)})</label>
-              <input id="rf-port" type="number" min="${esc(u.port_start)}" max="${esc(u.port_end)}" value="${esc(u.port_start)}" required />
-            </div>
-            <div class="field">
-              <label>最大请求体 (client_max_body_size)</label>
-              <input id="rf-body" type="text" value="100m" required />
-            </div>
-          </div>
-          <div class="field"><label class="inline-check"><input type="checkbox" id="rf-ws" checked /> 启用 WebSocket 支持</label></div>
-          <div class="row" style="justify-content:flex-end">
-            <button type="button" class="btn" id="rf-cancel">取消</button>
-            <button type="submit" class="btn btn-primary">创建并重载 Nginx</button>
-          </div>
-        </form>
-      `,
-      {
-        onMount: (body) => {
-          body.querySelectorAll("[data-rk]").forEach((t) => {
-            t.onclick = () => {
-              kind = t.dataset.rk;
-              body.querySelectorAll("[data-rk]").forEach((x) => x.classList.toggle("active", x === t));
-              document.getElementById("rk-sub-fields").classList.toggle("hidden", kind !== "subdomain");
-              document.getElementById("rk-custom-fields").classList.toggle("hidden", kind !== "custom");
-            };
-          });
-          document.getElementById("rf-cancel").onclick = closeModal;
-          document.getElementById("route-form").onsubmit = async (e) => {
-            e.preventDefault();
-            try {
-              const payload = {
-                kind,
-                target_port: Number(document.getElementById("rf-port").value),
-                client_max_body: document.getElementById("rf-body").value.trim(),
-                websocket: document.getElementById("rf-ws").checked,
-              };
-              if (kind === "subdomain") {
-                payload.base_domain_id = Number(document.getElementById("rf-bd").value);
-                payload.subdomain_label = document.getElementById("rf-label").value.trim();
-              } else {
-                payload.custom_domain = document.getElementById("rf-custom").value.trim();
-              }
-              await api(`/api/users/${targetSlug()}/routes`, { method: "POST", body: payload });
-              toast("路由已生效");
-              closeModal();
-              await viewRoutes(main);
-            } catch (err) {
-              toast(err.message, "err");
-            }
-          };
-        },
-      }
-    );
-  };
+  document.getElementById("btn-add-route").onclick = () =>
+    openCreateRouteModal({ onCreated: () => viewRoutes(main) });
 
   main.querySelectorAll("[data-toggle-route]").forEach((btn) => {
     btn.onclick = async () => {
@@ -1217,7 +1343,13 @@ async function viewRoutes(main) {
 
   main.querySelectorAll("[data-del-route]").forEach((btn) => {
     btn.onclick = async () => {
-      if (!confirm("确认删除此反向代理路由？")) return;
+      const { confirmed } = await confirmModal({
+        title: "删除反向代理路由",
+        message: `确认删除域名路由 ${btn.dataset.fqdn}？`,
+        confirmText: "删除",
+        danger: true,
+      });
+      if (!confirmed) return;
       try {
         await api(`/api/users/${targetSlug()}/routes/${btn.dataset.delRoute}`, { method: "DELETE" });
         toast("路由已删除");
@@ -1234,7 +1366,7 @@ async function viewRoutes(main) {
         const res = await api(`/api/users/${targetSlug()}/routes/${btn.dataset.certRoute}/issue-cert`, {
           method: "POST",
         });
-        openJobModal(res.job_id, "申请 Certbot HTTPS 证书", () => viewRoutes(main));
+        openJobModal(res.job_id, "申请 HTTPS 证书", () => viewRoutes(main));
       } catch (err) {
         toast(err.message, "err");
       }
@@ -1242,61 +1374,1079 @@ async function viewRoutes(main) {
   });
 }
 
+/* 4. Docker Management (Service + Containers + Images + Networks) */
 async function viewDocker(main) {
   const u = state.targetProfile;
   const info = await api(`/api/users/${targetSlug()}/docker`);
-  const samplePort = u.port_start ? u.port_start + 1 : 20001;
-  const snippet = `export DOCKER_HOST=unix:///run/user/$(id -u)/docker.sock\ndocker run -d --name demo -p 127.0.0.1:${samplePort}:80 nginx:alpine`;
+  const isReady = info.status === "ready";
+
+  let containers = [];
+  let images = [];
+  let networks = [];
+  let loadError = "";
+
+  if (isReady) {
+    try {
+      const [cRes, iRes, nRes] = await Promise.all([
+        api(`/api/users/${targetSlug()}/docker/containers`),
+        api(`/api/users/${targetSlug()}/docker/images`),
+        api(`/api/users/${targetSlug()}/docker/networks`),
+      ]);
+      containers = cRes.containers || [];
+      images = iRes.images || [];
+      networks = nRes.networks || [];
+    } catch (err) {
+      loadError = err.message;
+    }
+  }
+
+  const runningCount = containers.filter((c) => c.state === "running").length;
+  const q = state.dockerQuery.trim().toLowerCase();
+
   main.innerHTML = `
     <div class="page-head">
-      <h2>Rootless Docker</h2>
-      ${statusBadge(info.status)}
-    </div>
-    <div class="card">
-      <div class="grid-3" style="margin-bottom:14px">
-        <div class="stat-card"><div class="stat-label">systemd linger</div><div class="stat-value">${info.linger ? "已开启" : "未开启"}</div></div>
-        <div class="stat-card"><div class="stat-label">docker.sock</div><div class="stat-value">${info.socket_exists ? "就绪" : "不存在"}</div></div>
-        <div class="stat-card"><div class="stat-label">服务状态</div><div class="stat-value mono">${esc(info.active_state || "-")}</div></div>
+      <div class="page-title-group">
+        <h2>Docker 容器 ${statusBadge(info.status)}</h2>
+        <p class="page-sub">
+          ${info.socket_path ? `<span class="mono">${esc(info.socket_path)}</span>` : "独立用户态容器引擎"}
+          ${u.port_start ? ` · 可映射端口 <span class="mono">${esc(u.port_start)}–${esc(u.port_end)}</span>` : ""}
+        </p>
       </div>
       <div class="row">
-        <button class="btn btn-primary" id="dk-init">${info.installed ? "重新初始化" : "一键初始化 Rootless Docker"}</button>
-        <button class="btn" id="dk-start" ${info.installed ? "" : "disabled"}>启动</button>
-        <button class="btn" id="dk-stop" ${info.installed ? "" : "disabled"}>停止</button>
-        <button class="btn" id="dk-restart" ${info.installed ? "" : "disabled"}>重启</button>
-      </div>
-      ${info.error ? `<p class="small" style="color:var(--danger);margin-top:10px">${esc(info.error)}</p>` : ""}
-    </div>
-    <div class="card">
-      <h3>使用示例</h3>
-      <div class="code-box">${esc(snippet)}</div>
-      <div class="row" style="margin-top:8px">
-        <button class="btn btn-sm" id="dk-copy">复制示例</button>
-        <span class="muted small">已默认启用 DISABLE_HOST_LOOPBACK=true，禁止容器访问宿主机 127.0.0.1。</span>
+        <button class="btn btn-sm" id="dk-cli-btn">CLI 环境</button>
+        ${
+          !info.installed
+            ? `<button class="btn btn-sm btn-primary" id="dk-init">初始化 Docker</button>`
+            : `
+              ${!isReady ? `<button class="btn btn-sm btn-primary" id="dk-start">启动服务</button>` : `<button class="btn btn-sm" id="dk-restart">重启服务</button><button class="btn btn-sm" id="dk-stop">停止服务</button>`}
+              <button class="btn btn-sm btn-ghost" id="dk-init">重装配置</button>
+            `
+        }
       </div>
     </div>
+
+    ${
+      !isReady
+        ? `<div class="card">
+             <div class="empty-state">
+               <div class="empty-state-title">${info.installed ? "Docker 服务当前未运行" : "尚未初始化 Docker 服务"}</div>
+               <div class="small">${info.installed ? "启动服务后即可在线管理容器、镜像与虚拟网络。" : "一键配置独立的用户态 Docker 守护进程与开机驻留。"}</div>
+               <div style="margin-top:8px">
+                 <button class="btn btn-primary" id="dk-cta-main">${info.installed ? "启动 Docker 服务" : "一键初始化 Docker"}</button>
+               </div>
+               ${info.error ? `<div class="small" style="color:var(--danger);margin-top:6px">${esc(info.error)}</div>` : ""}
+             </div>
+           </div>`
+        : loadError
+          ? `<div class="card"><h3 style="color:var(--danger)">读取 Docker 资源失败</h3><p class="muted small" style="margin:0">${esc(loadError)}</p></div>`
+          : `
+            <div class="grid-4">
+              <div class="stat-card"><div class="stat-label">运行中 / 总容器</div><div class="stat-value">${runningCount} <span class="muted" style="font-weight:500">/ ${containers.length}</span></div></div>
+              <div class="stat-card"><div class="stat-label">本地镜像</div><div class="stat-value">${images.length}</div></div>
+              <div class="stat-card"><div class="stat-label">虚拟网络</div><div class="stat-value">${networks.length}</div></div>
+              <div class="stat-card"><div class="stat-label">后台驻留 (Linger)</div><div class="stat-value">${info.linger ? '<span class="badge badge-success">已开启</span>' : '<span class="badge">未开启</span>'}</div></div>
+            </div>
+
+            <div class="toolbar">
+              <div class="seg-tabs">
+                <button class="seg-btn ${state.dockerTab === "containers" ? "active" : ""}" data-dtab="containers">
+                  容器 <span class="seg-count">${containers.length}</span>
+                </button>
+                <button class="seg-btn ${state.dockerTab === "images" ? "active" : ""}" data-dtab="images">
+                  镜像 <span class="seg-count">${images.length}</span>
+                </button>
+                <button class="seg-btn ${state.dockerTab === "networks" ? "active" : ""}" data-dtab="networks">
+                  网络 <span class="seg-count">${networks.length}</span>
+                </button>
+              </div>
+              <div class="row">
+                <input id="dk-search" class="search-input" type="text" placeholder="搜索名称 / 镜像 / 端口…" value="${esc(state.dockerQuery)}" />
+                <button class="btn btn-sm" id="dk-refresh">刷新</button>
+                ${
+                  state.dockerTab === "containers"
+                    ? `<button class="btn btn-sm btn-primary" id="dk-new-container">+ 创建容器</button>`
+                    : state.dockerTab === "images"
+                      ? `<button class="btn btn-sm" id="dk-prune-img">清理悬空</button>
+                         <button class="btn btn-sm btn-primary" id="dk-pull-img">+ 拉取镜像</button>`
+                      : `<button class="btn btn-sm" id="dk-prune-net">清理闲置</button>
+                         <button class="btn btn-sm btn-primary" id="dk-new-net">+ 创建网络</button>`
+                }
+              </div>
+            </div>
+
+            <div class="card card-tight" id="dk-tab-panel"></div>
+          `
+    }
   `;
-  document.getElementById("dk-copy").onclick = () => copyText(snippet);
-  document.getElementById("dk-init").onclick = async () => {
+
+  // Daemon controls
+  const triggerInit = async () => {
     try {
       const res = await api(`/api/users/${targetSlug()}/docker/init`, { method: "POST" });
-      openJobModal(res.job_id, "初始化 Rootless Docker", () => viewDocker(main));
+      openJobModal(res.job_id, "初始化 Docker", () => viewDocker(main));
     } catch (err) {
       toast(err.message, "err");
     }
   };
+  const initBtn = document.getElementById("dk-init");
+  if (initBtn) initBtn.onclick = triggerInit;
+
+  const ctaBtn = document.getElementById("dk-cta-main");
+  if (ctaBtn) {
+    ctaBtn.onclick = info.installed
+      ? async () => {
+          ctaBtn.disabled = true;
+          try {
+            await api(`/api/users/${targetSlug()}/docker/start`, { method: "POST" });
+            toast("Docker 服务已启动");
+            await viewDocker(main);
+          } catch (err) {
+            toast(err.message, "err");
+            ctaBtn.disabled = false;
+          }
+        }
+      : triggerInit;
+  }
+
   for (const op of ["start", "stop", "restart"]) {
-    document.getElementById(`dk-${op}`).onclick = async () => {
+    const el = document.getElementById(`dk-${op}`);
+    if (!el) continue;
+    el.onclick = async () => {
+      el.disabled = true;
       try {
         await api(`/api/users/${targetSlug()}/docker/${op}`, { method: "POST" });
-        toast(`已执行 docker ${op}`);
+        toast("服务状态已更新");
+        await viewDocker(main);
+      } catch (err) {
+        toast(err.message, "err");
+        el.disabled = false;
+      }
+    };
+  }
+
+  document.getElementById("dk-cli-btn").onclick = () => {
+    const samplePort = u.port_start || 20000;
+    const snippet = `export DOCKER_HOST=unix:///run/user/$(id -u)/docker.sock\ndocker run -d --name web -p 127.0.0.1:${samplePort}:80 nginx:1.27-alpine`;
+    openModal(
+      "终端 CLI 连接示例",
+      `
+        <p class="small muted" style="margin-top:0">SSH 登录后环境变量已自动写入 <span class="mono">~/.bashrc</span>，也可手动执行：</p>
+        <div class="terminal-box">${esc(snippet)}</div>
+        <div class="row" style="justify-content:flex-end;margin-top:12px">
+          <button class="btn btn-primary" id="dk-cli-copy">复制命令</button>
+        </div>
+      `,
+      {
+        onMount: () => {
+          document.getElementById("dk-cli-copy").onclick = () => copyText(snippet);
+        },
+      }
+    );
+  };
+
+  if (!isReady || loadError) return;
+
+  main.querySelectorAll("[data-dtab]").forEach((btn) => {
+    btn.onclick = () => {
+      state.dockerTab = btn.dataset.dtab;
+      viewDocker(main);
+    };
+  });
+
+  document.getElementById("dk-refresh").onclick = () => viewDocker(main);
+
+  const searchEl = document.getElementById("dk-search");
+  searchEl.oninput = () => {
+    state.dockerQuery = searchEl.value;
+    renderDockerTabPanel(main, { u, containers, images, networks });
+  };
+
+  const newCBtn = document.getElementById("dk-new-container");
+  if (newCBtn) {
+    newCBtn.onclick = () => openCreateContainerModal({ u, containers, images, networks, onDone: () => viewDocker(main) });
+  }
+
+  const pullBtn = document.getElementById("dk-pull-img");
+  if (pullBtn) {
+    pullBtn.onclick = () => openPullImageModal({ onDone: () => viewDocker(main) });
+  }
+
+  const pruneImgBtn = document.getElementById("dk-prune-img");
+  if (pruneImgBtn) {
+    pruneImgBtn.onclick = async () => {
+      const { confirmed } = await confirmModal({
+        title: "清理悬空镜像",
+        message: "确认清理所有未被标记或未使用的悬空镜像层？",
+        confirmText: "立即清理",
+      });
+      if (!confirmed) return;
+      try {
+        await api(`/api/users/${targetSlug()}/docker/images/prune`, { method: "POST" });
+        toast("已清理悬空镜像");
         await viewDocker(main);
       } catch (err) {
         toast(err.message, "err");
       }
     };
   }
+
+  const newNetBtn = document.getElementById("dk-new-net");
+  if (newNetBtn) {
+    newNetBtn.onclick = () => openCreateNetworkModal({ onDone: () => viewDocker(main) });
+  }
+
+  const pruneNetBtn = document.getElementById("dk-prune-net");
+  if (pruneNetBtn) {
+    pruneNetBtn.onclick = async () => {
+      const { confirmed } = await confirmModal({
+        title: "清理闲置网络",
+        message: "确认移除所有未接入任何容器的自定义网络？",
+        confirmText: "立即清理",
+      });
+      if (!confirmed) return;
+      try {
+        await api(`/api/users/${targetSlug()}/docker/networks/prune`, { method: "POST" });
+        toast("已清理闲置网络");
+        await viewDocker(main);
+      } catch (err) {
+        toast(err.message, "err");
+      }
+    };
+  }
+
+  renderDockerTabPanel(main, { u, containers, images, networks, q });
 }
 
+function renderDockerTabPanel(main, { u, containers, images, networks }) {
+  const panel = document.getElementById("dk-tab-panel");
+  if (!panel) return;
+  const q = state.dockerQuery.trim().toLowerCase();
+
+  if (state.dockerTab === "containers") {
+    const filtered = q
+      ? containers.filter(
+          (c) =>
+            c.name.toLowerCase().includes(q) ||
+            c.image.toLowerCase().includes(q) ||
+            c.short_id.toLowerCase().includes(q) ||
+            c.ports.toLowerCase().includes(q)
+        )
+      : containers;
+
+    if (filtered.length === 0) {
+      panel.innerHTML = `
+        <div class="empty-state">
+          <div class="empty-state-title">${q ? "没有匹配的容器" : "暂无容器"}</div>
+          <div class="small">${q ? "请尝试其他关键词。" : "点击右上角「+ 创建容器」从镜像启动服务。"}</div>
+        </div>
+      `;
+      return;
+    }
+
+    panel.innerHTML = `
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>容器</th><th>镜像</th><th>状态</th><th>端口映射</th><th>网络</th><th>操作</th></tr></thead>
+          <tbody>
+            ${filtered
+              .map((c) => {
+                const isRunning = c.state === "running";
+                const portsHtml =
+                  c.port_bindings && c.port_bindings.length > 0
+                    ? c.port_bindings
+                        .map((b) => {
+                          const canProxy =
+                            b.protocol === "tcp" &&
+                            u.port_start &&
+                            b.host_port >= u.port_start &&
+                            b.host_port <= u.port_end;
+                          return `<span class="port-pill">${b.host_port}→${b.container_port}/${esc(b.protocol)}${
+                            canProxy ? `<button type="button" data-proxy-port="${b.host_port}" title="为此端口创建反向代理">反代</button>` : ""
+                          }</span>`;
+                        })
+                        .join("")
+                    : `<span class="muted small">${esc(c.ports || "-")}</span>`;
+
+                const netsHtml =
+                  c.networks && c.networks.length > 0
+                    ? c.networks.map((n) => `<span class="badge">${esc(n)}</span>`).join(" ")
+                    : `<span class="muted small">-</span>`;
+
+                return `
+                  <tr>
+                    <td>
+                      <div class="mono" style="font-weight:600">${esc(c.name)}</div>
+                      <div class="mono small muted">${esc(c.short_id)}</div>
+                    </td>
+                    <td><span class="chip">${esc(c.image)}</span></td>
+                    <td>
+                      <div>${statusBadge(c.state)}</div>
+                      <div class="small muted" style="margin-top:2px">${esc(c.status)}</div>
+                    </td>
+                    <td>${portsHtml}</td>
+                    <td>${netsHtml}</td>
+                    <td>
+                      <div class="row">
+                        ${
+                          isRunning
+                            ? `<button class="btn btn-sm" data-c-op="restart" data-cid="${esc(c.id)}">重启</button>
+                               <button class="btn btn-sm" data-c-op="stop" data-cid="${esc(c.id)}">停止</button>`
+                            : `<button class="btn btn-sm btn-primary" data-c-op="start" data-cid="${esc(c.id)}">启动</button>`
+                        }
+                        <button class="btn btn-sm" data-c-logs="${esc(c.id)}" data-cname="${esc(c.name)}">日志</button>
+                        <button class="btn btn-sm" data-c-insp="${esc(c.id)}" data-cname="${esc(c.name)}">详情</button>
+                        <button class="btn btn-sm btn-danger-outline" data-c-del="${esc(c.id)}" data-cname="${esc(c.name)}" data-crun="${isRunning ? 1 : 0}">删除</button>
+                      </div>
+                    </td>
+                  </tr>`;
+              })
+              .join("")}
+          </tbody>
+        </table>
+      </div>
+    `;
+
+    panel.querySelectorAll("[data-proxy-port]").forEach((btn) => {
+      btn.onclick = () =>
+        openCreateRouteModal({
+          prefillPort: Number(btn.dataset.proxyPort),
+        });
+    });
+
+    panel.querySelectorAll("[data-c-op]").forEach((btn) => {
+      btn.onclick = async () => {
+        btn.disabled = true;
+        try {
+          await api(`/api/users/${targetSlug()}/docker/containers/${encodeURIComponent(btn.dataset.cid)}/${btn.dataset.cOp}`, {
+            method: "POST",
+          });
+          toast("容器状态已更新");
+          await viewDocker(main);
+        } catch (err) {
+          toast(err.message, "err");
+          btn.disabled = false;
+        }
+      };
+    });
+
+    panel.querySelectorAll("[data-c-logs]").forEach((btn) => {
+      btn.onclick = () => openContainerLogsModal(btn.dataset.cLogs, btn.dataset.cname);
+    });
+
+    panel.querySelectorAll("[data-c-insp]").forEach((btn) => {
+      btn.onclick = () => openContainerInspectModal(btn.dataset.cInsp, btn.dataset.cname);
+    });
+
+    panel.querySelectorAll("[data-c-del]").forEach((btn) => {
+      btn.onclick = async () => {
+        const running = btn.dataset.crun === "1";
+        const { confirmed } = await confirmModal({
+          title: "删除容器",
+          message: running
+            ? `容器「${btn.dataset.cname}」正在运行，确认强制停止并删除？`
+            : `确认删除容器「${btn.dataset.cname}」？`,
+          confirmText: running ? "强制删除" : "删除",
+          danger: true,
+        });
+        if (!confirmed) return;
+        try {
+          await api(
+            `/api/users/${targetSlug()}/docker/containers/${encodeURIComponent(btn.dataset.cDel)}?force=${running}`,
+            { method: "DELETE" }
+          );
+          toast("容器已删除");
+          await viewDocker(main);
+        } catch (err) {
+          toast(err.message, "err");
+        }
+      };
+    });
+    return;
+  }
+
+  if (state.dockerTab === "images") {
+    const filtered = q
+      ? images.filter(
+          (img) =>
+            img.repository.toLowerCase().includes(q) ||
+            img.tag.toLowerCase().includes(q) ||
+            img.short_id.toLowerCase().includes(q)
+        )
+      : images;
+
+    if (filtered.length === 0) {
+      panel.innerHTML = `
+        <div class="empty-state">
+          <div class="empty-state-title">${q ? "没有匹配的镜像" : "暂无本地镜像"}</div>
+          <div class="small">${q ? "请尝试其他关键词。" : "点击右上角「+ 拉取镜像」下载所需镜像。"}</div>
+        </div>
+      `;
+      return;
+    }
+
+    panel.innerHTML = `
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>仓库</th><th>标签</th><th>镜像 ID</th><th>大小</th><th>创建时间</th><th>操作</th></tr></thead>
+          <tbody>
+            ${filtered
+              .map(
+                (img) => `
+              <tr>
+                <td class="mono" style="font-weight:600">${esc(img.repository)}</td>
+                <td><span class="badge">${esc(img.tag)}</span></td>
+                <td class="mono small muted">${esc(img.short_id)}</td>
+                <td class="small tabular">${esc(img.size)}</td>
+                <td class="small muted">${esc(img.created_since || img.created_at)}</td>
+                <td>
+                  <div class="row">
+                    ${
+                      !img.dangling
+                        ? `<button class="btn btn-sm btn-primary" data-img-run="${esc(img.ref)}">运行</button>`
+                        : ""
+                    }
+                    <button class="btn btn-sm btn-danger-outline" data-img-del="${esc(img.dangling ? img.short_id : img.ref)}" data-img-label="${esc(img.ref)}">删除</button>
+                  </div>
+                </td>
+              </tr>`
+              )
+              .join("")}
+          </tbody>
+        </table>
+      </div>
+    `;
+
+    panel.querySelectorAll("[data-img-run]").forEach((btn) => {
+      btn.onclick = () =>
+        openCreateContainerModal({
+          u,
+          containers,
+          images,
+          networks,
+          prefillImage: btn.dataset.imgRun,
+          onDone: () => {
+            state.dockerTab = "containers";
+            viewDocker(main);
+          },
+        });
+    });
+
+    panel.querySelectorAll("[data-img-del]").forEach((btn) => {
+      btn.onclick = async () => {
+        const { confirmed, extra } = await confirmModal({
+          title: "删除镜像",
+          message: `确认删除镜像 ${btn.dataset.imgLabel}？`,
+          confirmText: "删除",
+          danger: true,
+          extraCheckLabel: "强制删除 (-f)",
+        });
+        if (!confirmed) return;
+        try {
+          await api(
+            `/api/users/${targetSlug()}/docker/images?ref=${encodeURIComponent(btn.dataset.imgDel)}&force=${extra}`,
+            { method: "DELETE" }
+          );
+          toast("镜像已删除");
+          await viewDocker(main);
+        } catch (err) {
+          toast(err.message, "err");
+        }
+      };
+    });
+    return;
+  }
+
+  // Networks tab
+  const filteredNets = q
+    ? networks.filter(
+        (n) =>
+          n.name.toLowerCase().includes(q) ||
+          n.driver.toLowerCase().includes(q) ||
+          n.subnet.toLowerCase().includes(q)
+      )
+    : networks;
+
+  panel.innerHTML = `
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>网络名称</th><th>驱动</th><th>子网 / 网关</th><th>已接入容器</th><th>操作</th></tr></thead>
+        <tbody>
+          ${filteredNets
+            .map((n) => {
+              const attachedHtml =
+                n.containers && n.containers.length > 0
+                  ? n.containers
+                      .map((c) => `<span class="chip" title="${esc(c.ipv4)}">${esc(c.name || c.short_id)}</span>`)
+                      .join(" ")
+                  : `<span class="muted small">0 个容器</span>`;
+              return `
+                <tr>
+                  <td>
+                    <div class="row" style="gap:6px">
+                      <span class="mono" style="font-weight:600">${esc(n.name)}</span>
+                      ${n.builtin ? '<span class="badge">默认</span>' : ""}
+                      ${n.internal ? '<span class="badge badge-warning">内网隔离</span>' : ""}
+                    </div>
+                    <div class="mono small muted">${esc(n.short_id)}</div>
+                  </td>
+                  <td class="mono small">${esc(n.driver)}</td>
+                  <td class="mono small">${n.subnet ? `${esc(n.subnet)}${n.gateway ? ` · GW ${esc(n.gateway)}` : ""}` : '<span class="muted">-</span>'}</td>
+                  <td>${attachedHtml}</td>
+                  <td>
+                    <div class="row">
+                      ${
+                        n.driver === "bridge"
+                          ? `<button class="btn btn-sm" data-net-mgr="${esc(n.id)}">管理容器</button>`
+                          : ""
+                      }
+                      ${
+                        !n.builtin
+                          ? `<button class="btn btn-sm btn-danger-outline" data-net-del="${esc(n.id)}" data-net-name="${esc(n.name)}">删除</button>`
+                          : ""
+                      }
+                    </div>
+                  </td>
+                </tr>`;
+            })
+            .join("")}
+        </tbody>
+      </table>
+    </div>
+  `;
+
+  panel.querySelectorAll("[data-net-mgr]").forEach((btn) => {
+    const net = networks.find((x) => x.id === btn.dataset.netMgr);
+    if (net) {
+      btn.onclick = () => openNetworkManageModal({ net, containers, onDone: () => viewDocker(main) });
+    }
+  });
+
+  panel.querySelectorAll("[data-net-del]").forEach((btn) => {
+    btn.onclick = async () => {
+      const { confirmed } = await confirmModal({
+        title: "删除网络",
+        message: `确认删除网络「${btn.dataset.netName}」？`,
+        confirmText: "删除",
+        danger: true,
+      });
+      if (!confirmed) return;
+      try {
+        await api(`/api/users/${targetSlug()}/docker/networks/${encodeURIComponent(btn.dataset.netDel)}`, {
+          method: "DELETE",
+        });
+        toast("网络已删除");
+        await viewDocker(main);
+      } catch (err) {
+        toast(err.message, "err");
+      }
+    };
+  });
+}
+
+function nextSuggestedUserPort(u, containers) {
+  if (!u.port_start || !u.port_end) return 20000;
+  const used = new Set();
+  for (const c of containers || []) {
+    for (const hp of c.host_ports || []) used.add(hp);
+  }
+  for (let p = u.port_start; p <= u.port_end; p += 1) {
+    if (!used.has(p)) return p;
+  }
+  return u.port_start;
+}
+
+function openCreateContainerModal({ u, containers, images, networks, prefillImage = "", onDone }) {
+  const suggestedPort = nextSuggestedUserPort(u, containers);
+  const netOptions = networks.filter((n) => n.driver !== "null" || n.name === "none");
+
+  openModal(
+    "创建并启动容器",
+    `
+      <form id="dc-create-form">
+        <div class="grid-2">
+          <div class="field">
+            <label>镜像 *</label>
+            <input id="dcc-image" list="dcc-img-list" type="text" required placeholder="nginx:1.27-alpine" value="${esc(prefillImage)}" />
+            <datalist id="dcc-img-list">
+              ${images
+                .filter((i) => !i.dangling)
+                .map((i) => `<option value="${esc(i.ref)}"></option>`)
+                .join("")}
+            </datalist>
+          </div>
+          <div class="field">
+            <label>容器名称（可选）</label>
+            <input id="dcc-name" type="text" pattern="[A-Za-z0-9][A-Za-z0-9_.-]{0,62}" placeholder="my-service" />
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="field">
+            <label>网络</label>
+            <select id="dcc-net">
+              ${netOptions
+                .map((n) => `<option value="${esc(n.name)}" ${n.name === "bridge" ? "selected" : ""}>${esc(n.name)} (${esc(n.driver)})</option>`)
+                .join("")}
+            </select>
+          </div>
+          <div class="field">
+            <label>重启策略</label>
+            <select id="dcc-restart">
+              <option value="unless-stopped" selected>unless-stopped（推荐）</option>
+              <option value="always">always</option>
+              <option value="on-failure">on-failure</option>
+              <option value="no">no</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="field">
+          <div class="row-between">
+            <label style="margin:0">端口映射（可用主机端口 ${esc(u.port_start)}–${esc(u.port_end)}）</label>
+            <button type="button" class="btn btn-xs" id="dcc-add-port">+ 添加端口</button>
+          </div>
+          <div id="dcc-ports"></div>
+        </div>
+
+        <div class="field">
+          <div class="row-between">
+            <label style="margin:0">数据卷 / 目录挂载（填卷名或 <span class="mono">~/子目录</span>）</label>
+            <button type="button" class="btn btn-xs" id="dcc-add-vol">+ 添加挂载</button>
+          </div>
+          <div id="dcc-vols"></div>
+        </div>
+
+        <div class="grid-2">
+          <div class="field">
+            <label>环境变量（每行一个 KEY=VALUE）</label>
+            <textarea id="dcc-env" class="code-input" style="min-height:84px" placeholder="TZ=Asia/Shanghai&#10;NODE_ENV=production"></textarea>
+          </div>
+          <div class="field">
+            <label>启动命令覆盖（可选）</label>
+            <textarea id="dcc-cmd" class="code-input" style="min-height:84px" placeholder="留空使用镜像默认 ENTRYPOINT / CMD"></textarea>
+          </div>
+        </div>
+
+        <div class="row" style="justify-content:flex-end">
+          <button type="button" class="btn" id="dcc-cancel">取消</button>
+          <button type="submit" class="btn btn-primary" id="dcc-submit">创建并启动</button>
+        </div>
+      </form>
+    `,
+    {
+      size: "lg",
+      onMount: () => {
+        const portsBox = document.getElementById("dcc-ports");
+        const volsBox = document.getElementById("dcc-vols");
+        let portSeed = suggestedPort;
+
+        const addPortRow = (hp = portSeed++, cp = 80) => {
+          const row = document.createElement("div");
+          row.className = "dynamic-row";
+          row.style.gridTemplateColumns = "115px 1fr 1fr 84px 32px";
+          row.innerHTML = `
+            <select class="p-bind"><option value="127.0.0.1" selected>127.0.0.1</option><option value="0.0.0.0">0.0.0.0</option></select>
+            <input class="p-host" type="number" min="${esc(u.port_start)}" max="${esc(u.port_end)}" value="${esc(hp)}" placeholder="主机端口" required />
+            <input class="p-cont" type="number" min="1" max="65535" value="${esc(cp)}" placeholder="容器端口" required />
+            <select class="p-proto"><option value="tcp" selected>tcp</option><option value="udp">udp</option></select>
+            <button type="button" class="btn btn-sm btn-ghost p-rm" aria-label="移除">✕</button>
+          `;
+          row.querySelector(".p-rm").onclick = () => row.remove();
+          portsBox.appendChild(row);
+        };
+
+        const addVolRow = () => {
+          const row = document.createElement("div");
+          row.className = "dynamic-row";
+          row.style.gridTemplateColumns = "1fr 1fr 72px 32px";
+          row.innerHTML = `
+            <input class="v-src" type="text" placeholder="~/app-data 或 volume_name" required />
+            <input class="v-dst" type="text" placeholder="/data" required />
+            <label class="inline-check small"><input type="checkbox" class="v-ro" /> 只读</label>
+            <button type="button" class="btn btn-sm btn-ghost v-rm" aria-label="移除">✕</button>
+          `;
+          row.querySelector(".v-rm").onclick = () => row.remove();
+          volsBox.appendChild(row);
+        };
+
+        document.getElementById("dcc-add-port").onclick = () => addPortRow();
+        document.getElementById("dcc-add-vol").onclick = () => addVolRow();
+        document.getElementById("dcc-cancel").onclick = closeModal;
+
+        document.getElementById("dc-create-form").onsubmit = async (e) => {
+          e.preventDefault();
+          const ports = [...portsBox.querySelectorAll(".dynamic-row")].map((r) => ({
+            bind_ip: r.querySelector(".p-bind").value,
+            host_port: Number(r.querySelector(".p-host").value),
+            container_port: Number(r.querySelector(".p-cont").value),
+            protocol: r.querySelector(".p-proto").value,
+          }));
+          const volumes = [...volsBox.querySelectorAll(".dynamic-row")].map((r) => ({
+            source: r.querySelector(".v-src").value.trim(),
+            target: r.querySelector(".v-dst").value.trim(),
+            readonly: r.querySelector(".v-ro").checked,
+          }));
+          const env = [];
+          for (const rawLine of document.getElementById("dcc-env").value.split("\n")) {
+            const ln = rawLine.trim();
+            if (!ln || ln.startsWith("#")) continue;
+            const eq = ln.indexOf("=");
+            if (eq <= 0) {
+              toast(`环境变量格式有误（需为 KEY=VALUE）：${ln}`, "err");
+              return;
+            }
+            env.push({ key: ln.slice(0, eq).trim(), value: ln.slice(eq + 1) });
+          }
+
+          const btn = document.getElementById("dcc-submit");
+          btn.disabled = true;
+          try {
+            const res = await api(`/api/users/${targetSlug()}/docker/containers`, {
+              method: "POST",
+              body: {
+                image: document.getElementById("dcc-image").value.trim(),
+                name: document.getElementById("dcc-name").value.trim(),
+                network: document.getElementById("dcc-net").value,
+                restart_policy: document.getElementById("dcc-restart").value,
+                ports,
+                volumes,
+                env,
+                command: document.getElementById("dcc-cmd").value.trim(),
+              },
+            });
+            closeModal();
+            openJobModal(res.job_id, "创建并启动容器", onDone);
+          } catch (err) {
+            btn.disabled = false;
+            toast(err.message, "err");
+          }
+        };
+      },
+    }
+  );
+}
+
+function openContainerLogsModal(containerId, containerName) {
+  openModal(
+    `容器日志 · ${containerName}`,
+    `
+      <div class="row-between" style="margin-bottom:10px">
+        <div class="row">
+          <label class="small muted">行数</label>
+          <select id="cl-tail" style="width:96px;padding:4px 8px">
+            <option value="100">100</option>
+            <option value="200" selected>200</option>
+            <option value="500">500</option>
+            <option value="1000">1000</option>
+          </select>
+        </div>
+        <div class="row">
+          <button class="btn btn-sm" id="cl-refresh">刷新</button>
+          <button class="btn btn-sm" id="cl-copy">复制日志</button>
+        </div>
+      </div>
+      <div id="cl-box" class="terminal-box" style="min-height:260px;max-height:520px">加载中…</div>
+    `,
+    {
+      size: "lg",
+      onMount: () => {
+        let latest = "";
+        const load = async () => {
+          const tail = document.getElementById("cl-tail").value;
+          const box = document.getElementById("cl-box");
+          try {
+            const res = await api(
+              `/api/users/${targetSlug()}/docker/containers/${encodeURIComponent(containerId)}/logs?tail=${tail}`
+            );
+            latest = res.logs || "";
+            box.textContent = latest || "（暂无日志输出）";
+            box.scrollTop = box.scrollHeight;
+          } catch (err) {
+            box.textContent = `加载失败：${err.message}`;
+          }
+        };
+        document.getElementById("cl-tail").onchange = load;
+        document.getElementById("cl-refresh").onclick = load;
+        document.getElementById("cl-copy").onclick = () => copyText(latest);
+        load();
+      },
+    }
+  );
+}
+
+async function openContainerInspectModal(containerId, containerName) {
+  openModal(`容器详情 · ${containerName}`, `<div class="muted">加载中…</div>`, {
+    size: "lg",
+    onMount: async (body) => {
+      try {
+        const d = await api(
+          `/api/users/${targetSlug()}/docker/containers/${encodeURIComponent(containerId)}/inspect`
+        );
+        const cmdStr = [...(d.entrypoint || []), ...(d.cmd || [])].join(" ") || "-";
+        body.innerHTML = `
+          <div class="grid-3" style="margin-bottom:14px">
+            <div class="stat-card"><div class="stat-label">状态 / PID</div><div class="stat-value">${statusBadge(d.state?.status)} <span class="mono small muted">PID ${esc(d.state?.pid ?? "-")}</span></div></div>
+            <div class="stat-card"><div class="stat-label">重启策略</div><div class="stat-value mono">${esc(d.restart_policy)}</div></div>
+            <div class="stat-card"><div class="stat-label">退出码</div><div class="stat-value mono">${esc(d.state?.exit_code ?? 0)}</div></div>
+          </div>
+          <div class="field">
+            <label>镜像与容器 ID</label>
+            <div class="code-box">${esc(d.image)}\nID: ${esc(d.id)}</div>
+          </div>
+          <div class="field">
+            <label>启动命令${d.workdir ? `（工作目录 ${esc(d.workdir)}）` : ""}</label>
+            <div class="code-box">${esc(cmdStr)}</div>
+          </div>
+          <div class="field">
+            <label>网络接口</label>
+            ${
+              d.networks.length === 0
+                ? `<div class="muted small">无网络接口</div>`
+                : `<div class="table-wrap"><table><thead><tr><th>网络</th><th>IPv4</th><th>网关</th><th>MAC</th></tr></thead><tbody>
+                    ${d.networks
+                      .map(
+                        (n) =>
+                          `<tr><td class="mono">${esc(n.name)}</td><td class="mono">${esc(n.ipv4 || "-")}</td><td class="mono muted">${esc(n.gateway || "-")}</td><td class="mono small muted">${esc(n.mac || "-")}</td></tr>`
+                      )
+                      .join("")}
+                   </tbody></table></div>`
+            }
+          </div>
+          ${
+            d.mounts.length > 0
+              ? `<div class="field">
+                   <label>挂载卷</label>
+                   <div class="table-wrap"><table><thead><tr><th>类型</th><th>源</th><th>容器路径</th><th>权限</th></tr></thead><tbody>
+                     ${d.mounts
+                       .map(
+                         (m) =>
+                           `<tr><td>${esc(m.type)}</td><td class="mono small">${esc(m.source)}</td><td class="mono small">${esc(m.destination)}</td><td>${m.rw ? "读写" : "只读"}</td></tr>`
+                       )
+                       .join("")}
+                   </tbody></table></div>
+                 </div>`
+              : ""
+          }
+          ${
+            d.env.length > 0
+              ? `<div class="field"><label>环境变量</label><div class="terminal-box" style="max-height:160px">${esc(d.env.join("\n"))}</div></div>`
+              : ""
+          }
+        `;
+      } catch (err) {
+        body.innerHTML = `<p style="color:var(--danger)">${esc(err.message)}</p>`;
+      }
+    },
+  });
+}
+
+function openPullImageModal({ onDone }) {
+  const presets = [
+    "nginx:1.27-alpine",
+    "redis:7-alpine",
+    "postgres:17-alpine",
+    "python:3.13-slim",
+    "node:22-alpine",
+    "caddy:2-alpine",
+  ];
+  openModal(
+    "拉取镜像",
+    `
+      <form id="pull-img-form">
+        <div class="field">
+          <label>镜像地址</label>
+          <input id="pi-ref" type="text" required placeholder="nginx:1.27-alpine 或 ghcr.io/org/app:latest" />
+        </div>
+        <div class="field">
+          <label>常用镜像快捷填入</label>
+          <div class="chip-list">
+            ${presets.map((p) => `<span class="chip chip-action" data-preset="${esc(p)}">${esc(p)}</span>`).join("")}
+          </div>
+        </div>
+        <div class="row" style="justify-content:flex-end">
+          <button type="button" class="btn" id="pi-cancel">取消</button>
+          <button type="submit" class="btn btn-primary" id="pi-submit">开始拉取</button>
+        </div>
+      </form>
+    `,
+    {
+      onMount: (body) => {
+        const input = document.getElementById("pi-ref");
+        body.querySelectorAll("[data-preset]").forEach((c) => {
+          c.onclick = () => {
+            input.value = c.dataset.preset;
+            input.focus();
+          };
+        });
+        document.getElementById("pi-cancel").onclick = closeModal;
+        document.getElementById("pull-img-form").onsubmit = async (e) => {
+          e.preventDefault();
+          const btn = document.getElementById("pi-submit");
+          btn.disabled = true;
+          try {
+            const res = await api(`/api/users/${targetSlug()}/docker/images/pull`, {
+              method: "POST",
+              body: { image: input.value.trim() },
+            });
+            closeModal();
+            openJobModal(res.job_id, "拉取镜像", onDone);
+          } catch (err) {
+            btn.disabled = false;
+            toast(err.message, "err");
+          }
+        };
+      },
+    }
+  );
+}
+
+function openCreateNetworkModal({ onDone }) {
+  openModal(
+    "创建虚拟网络",
+    `
+      <form id="net-create-form">
+        <div class="field">
+          <label>网络名称 *</label>
+          <input id="nc-name" type="text" required pattern="[A-Za-z0-9][A-Za-z0-9_.-]{0,62}" placeholder="app-net" />
+        </div>
+        <div class="grid-2">
+          <div class="field">
+            <label>子网 CIDR（可选）</label>
+            <input id="nc-subnet" type="text" placeholder="172.28.0.0/16" />
+          </div>
+          <div class="field">
+            <label>网关 IP（可选）</label>
+            <input id="nc-gw" type="text" placeholder="172.28.0.1" />
+          </div>
+        </div>
+        <div class="field">
+          <label class="inline-check"><input type="checkbox" id="nc-internal" /> 内部隔离网络（禁止连接外网）</label>
+        </div>
+        <div class="row" style="justify-content:flex-end">
+          <button type="button" class="btn" id="nc-cancel">取消</button>
+          <button type="submit" class="btn btn-primary" id="nc-submit">创建网络</button>
+        </div>
+      </form>
+    `,
+    {
+      onMount: () => {
+        document.getElementById("nc-cancel").onclick = closeModal;
+        document.getElementById("net-create-form").onsubmit = async (e) => {
+          e.preventDefault();
+          const btn = document.getElementById("nc-submit");
+          btn.disabled = true;
+          try {
+            await api(`/api/users/${targetSlug()}/docker/networks`, {
+              method: "POST",
+              body: {
+                name: document.getElementById("nc-name").value.trim(),
+                driver: "bridge",
+                subnet: document.getElementById("nc-subnet").value.trim(),
+                gateway: document.getElementById("nc-gw").value.trim(),
+                internal: document.getElementById("nc-internal").checked,
+              },
+            });
+            toast("网络已创建");
+            closeModal();
+            if (onDone) await onDone();
+          } catch (err) {
+            btn.disabled = false;
+            toast(err.message, "err");
+          }
+        };
+      },
+    }
+  );
+}
+
+function openNetworkManageModal({ net, containers, onDone }) {
+  const attachedIds = new Set((net.containers || []).map((c) => c.id));
+  const candidates = containers.filter((c) => !attachedIds.has(c.id));
+
+  openModal(
+    `网络容器管理 · ${net.name}`,
+    `
+      <div class="row" style="margin-bottom:14px">
+        <span class="badge">驱动 ${esc(net.driver)}</span>
+        ${net.subnet ? `<span class="badge mono">${esc(net.subnet)}</span>` : ""}
+        ${net.gateway ? `<span class="badge mono">GW ${esc(net.gateway)}</span>` : ""}
+      </div>
+      <div class="field">
+        <label>接入现有容器</label>
+        ${
+          candidates.length === 0
+            ? `<div class="muted small">暂无可接入的其他容器</div>`
+            : `<div class="row">
+                 <select id="nm-select" style="flex:1">
+                   ${candidates.map((c) => `<option value="${esc(c.id)}">${esc(c.name)} (${esc(c.image)})</option>`).join("")}
+                 </select>
+                 <button type="button" class="btn btn-primary" id="nm-connect">接入网络</button>
+               </div>`
+        }
+      </div>
+      <div class="field">
+        <label>已接入容器 (${net.containers.length})</label>
+        ${
+          net.containers.length === 0
+            ? `<div class="muted small">当前无容器接入此网络</div>`
+            : `<div class="table-wrap"><table><thead><tr><th>容器</th><th>IPv4 地址</th><th>操作</th></tr></thead><tbody>
+                 ${net.containers
+                   .map(
+                     (c) => `
+                   <tr>
+                     <td class="mono" style="font-weight:600">${esc(c.name || c.short_id)}</td>
+                     <td class="mono small">${esc(c.ipv4 || "-")}</td>
+                     <td><button type="button" class="btn btn-xs btn-danger-outline" data-nm-disc="${esc(c.id)}">断开</button></td>
+                   </tr>`
+                   )
+                   .join("")}
+               </tbody></table></div>`
+        }
+      </div>
+    `,
+    {
+      onMount: (body) => {
+        const connBtn = document.getElementById("nm-connect");
+        if (connBtn) {
+          connBtn.onclick = async () => {
+            connBtn.disabled = true;
+            try {
+              await api(`/api/users/${targetSlug()}/docker/networks/${encodeURIComponent(net.id)}/attachments`, {
+                method: "POST",
+                body: { container: document.getElementById("nm-select").value, op: "connect" },
+              });
+              toast("容器已接入网络");
+              closeModal();
+              if (onDone) await onDone();
+            } catch (err) {
+              connBtn.disabled = false;
+              toast(err.message, "err");
+            }
+          };
+        }
+        body.querySelectorAll("[data-nm-disc]").forEach((btn) => {
+          btn.onclick = async () => {
+            btn.disabled = true;
+            try {
+              await api(`/api/users/${targetSlug()}/docker/networks/${encodeURIComponent(net.id)}/attachments`, {
+                method: "POST",
+                body: { container: btn.dataset.nmDisc, op: "disconnect" },
+              });
+              toast("已断开容器网络连接");
+              closeModal();
+              if (onDone) await onDone();
+            } catch (err) {
+              btn.disabled = false;
+              toast(err.message, "err");
+            }
+          };
+        });
+      },
+    }
+  );
+}
+
+/* 5. Antigravity CLI */
 async function viewAgy(main) {
   const [info, cfg] = await Promise.all([
     api(`/api/users/${targetSlug()}/agy`),
@@ -1307,36 +2457,34 @@ async function viewAgy(main) {
 
   main.innerHTML = `
     <div class="page-head">
-      <h2>agy-cli 托管</h2>
-      ${statusBadge(info.status)}
-    </div>
-    <div class="card">
-      <div class="grid-3" style="margin-bottom:14px">
-        <div class="stat-card"><div class="stat-label">安装版本</div><div class="stat-value mono">${esc(info.version || "未安装")}</div></div>
-        <div class="stat-card">
-          <div class="stat-label">认证状态 (Auth)</div>
-          <div class="stat-value">${info.logged_in ? '<span class="badge badge-success">已登录</span>' : '<span class="badge">未登录</span>'}</div>
-          ${info.account_info ? `<div class="small muted truncate" style="margin-top:4px" title="${esc(info.account_info)}">${esc(info.account_info)}</div>` : ""}
-        </div>
-        <div class="stat-card">
-          <div class="stat-label">远程控制 (Remote Control)</div>
-          <div class="stat-value">${rc.active ? '<span class="badge badge-success">运行中</span>' : '<span class="badge">未开启</span>'}</div>
-          ${rc.instance_name ? `<div class="small muted mono truncate" style="margin-top:4px" title="${esc(rc.instance_name)}">${esc(rc.instance_name)}</div>` : ""}
-        </div>
+      <div class="page-title-group">
+        <h2>Antigravity CLI ${statusBadge(info.status)}</h2>
+        <p class="page-sub">安装路径 <span class="mono">${esc(info.binary_path || "~/.local/bin/agy")}</span> · 支持终端直接运行 <span class="mono">agy update</span></p>
       </div>
       <div class="row">
-        <button class="btn ${info.installed ? "" : "btn-primary"}" id="agy-install">${info.installed ? "修复 PATH" : "安装独立副本 (~331 MB)"}</button>
-        ${info.installed ? `<button class="btn" id="agy-reinstall">覆盖重装</button>` : ""}
+        <button class="btn ${info.installed ? "btn-sm" : "btn-sm btn-primary"}" id="agy-install">${info.installed ? "修复 PATH" : "安装 CLI"}</button>
+        ${info.installed ? `<button class="btn btn-sm" id="agy-reinstall">重新安装</button>` : ""}
         ${
           info.installed
-            ? `<button class="btn ${info.logged_in ? "" : "btn-primary"}" id="agy-login">${info.logged_in ? "重新认证 (Auth)" : "发起登录认证 (Auth)"}</button>`
+            ? `<button class="btn btn-sm ${info.logged_in ? "" : "btn-primary"}" id="agy-login">${info.logged_in ? "重新认证" : "账号认证"}</button>`
             : ""
         }
-        ${info.installed && info.logged_in ? `<button class="btn btn-danger" id="agy-logout">退出登录</button>` : ""}
+        ${info.installed && info.logged_in ? `<button class="btn btn-sm btn-danger-outline" id="agy-logout">退出账号</button>` : ""}
       </div>
-      <p class="muted small" style="margin:10px 0 0">
-        路径：<span class="mono">${esc(info.binary_path || "~/.local/bin/agy")}</span> · 每用户独立副本，可自行 <span class="mono">agy update</span>（面板绝不读取 OAuth Token 文件）。
-      </p>
+    </div>
+
+    <div class="grid-3">
+      <div class="stat-card"><div class="stat-label">CLI 版本</div><div class="stat-value mono">${esc(info.version || "未安装")}</div></div>
+      <div class="stat-card">
+        <div class="stat-label">Google 账号认证</div>
+        <div class="stat-value">${info.logged_in ? '<span class="badge badge-success badge-dot">已登录</span>' : '<span class="badge">未登录</span>'}</div>
+        ${info.account_info ? `<div class="stat-sub truncate" title="${esc(info.account_info)}">${esc(info.account_info)}</div>` : ""}
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">远程控制守护进程</div>
+        <div class="stat-value">${rc.active ? '<span class="badge badge-success badge-dot">运行中</span>' : '<span class="badge">未开启</span>'}</div>
+        ${rc.instance_name ? `<div class="stat-sub mono truncate" title="${esc(rc.instance_name)}">${esc(rc.instance_name)}</div>` : ""}
+      </div>
     </div>
 
     ${
@@ -1345,25 +2493,24 @@ async function viewAgy(main) {
     <div class="card">
       <div class="row-between" style="margin-bottom:10px">
         <h3 style="margin:0">远程控制 (Remote Control)</h3>
-        ${rc.active ? '<span class="badge badge-success">antigravity-cli-daemon 运行中</span>' : '<span class="badge">未运行</span>'}
+        ${rc.active ? '<span class="badge badge-success badge-dot">在线</span>' : '<span class="badge">离线</span>'}
       </div>
       ${
         !info.logged_in
-          ? `<p class="muted small" style="margin:0">请先点击上方 <strong>发起登录认证 (Auth)</strong> 完成 Google 授权，认证完成后即可一键开启远程控制。</p>`
+          ? `<p class="muted small" style="margin:0">完成上方账号认证后即可开启远程控制服务。</p>`
           : `
         <div class="row" style="align-items:flex-end">
           <div class="field" style="flex:1;min-width:220px;margin-bottom:0">
-            <label for="agy-rc-name">实例名称（可选，留空保持默认）</label>
+            <label for="agy-rc-name">实例名称（可选）</label>
             <input id="agy-rc-name" type="text" value="${esc(rc.instance_name || "")}" placeholder="${esc(uname)}-server" pattern="[A-Za-z0-9._-]{0,64}" ${rc.active ? "disabled" : ""} />
           </div>
           ${
             rc.active
               ? `<a class="btn btn-primary" href="${esc(rc.url || "https://antigravity.google.com")}" target="_blank" rel="noopener noreferrer">打开远程控制台 ↗</a>
-                 <button class="btn btn-danger" id="agy-rc-stop">停止远程控制</button>`
-              : `<button class="btn btn-primary" id="agy-rc-start">一键开启远程控制</button>`
+                 <button class="btn btn-danger-outline" id="agy-rc-stop">停止服务</button>`
+              : `<button class="btn btn-primary" id="agy-rc-start">开启远程控制</button>`
           }
         </div>
-        ${rc.raw ? `<div class="code-box small" style="margin-top:10px">${esc(rc.raw)}</div>` : ""}
       `
       }
     </div>`
@@ -1372,12 +2519,12 @@ async function viewAgy(main) {
 
     <div class="card">
       <div class="row-between" style="margin-bottom:10px">
-        <h3 style="margin:0">settings.json</h3>
+        <h3 style="margin:0">配置文件 (settings.json)</h3>
         <div class="row">
           <button class="btn btn-sm" id="agy-fmt">格式化</button>
-          <button class="btn btn-sm" id="agy-merge">合并管理员模板</button>
-          <button class="btn btn-sm" id="agy-replace">重置为管理员模板</button>
-          <button class="btn btn-sm btn-primary" id="agy-save">保存配置</button>
+          <button class="btn btn-sm" id="agy-merge">合并默认模板</button>
+          <button class="btn btn-sm" id="agy-replace">重置为默认模板</button>
+          <button class="btn btn-sm btn-primary" id="agy-save">保存</button>
         </div>
       </div>
       <textarea id="agy-editor" class="code-input">${esc(cfg.raw || "{}\n")}</textarea>
@@ -1390,7 +2537,7 @@ async function viewAgy(main) {
         method: "POST",
         body: { overwrite },
       });
-      openJobModal(res.job_id, "安装 agy-cli 独立副本", () => viewAgy(main));
+      openJobModal(res.job_id, "安装 Antigravity CLI", () => viewAgy(main));
     } catch (err) {
       toast(err.message, "err");
     }
@@ -1403,7 +2550,7 @@ async function viewAgy(main) {
     const startBtn = document.getElementById("agy-rc-start");
     if (startBtn) {
       startBtn.disabled = true;
-      startBtn.textContent = "正在开启…";
+      startBtn.textContent = "启动中…";
     }
     try {
       await api(`/api/users/${targetSlug()}/agy/remote-control/start`, {
@@ -1416,7 +2563,7 @@ async function viewAgy(main) {
       toast(err.message, "err");
       if (startBtn) {
         startBtn.disabled = false;
-        startBtn.textContent = "一键开启远程控制";
+        startBtn.textContent = "开启远程控制";
       }
     }
   };
@@ -1445,7 +2592,7 @@ async function viewAgy(main) {
     loginBtn.onclick = async () => {
       loginBtn.disabled = true;
       const origText = loginBtn.textContent;
-      loginBtn.textContent = "正在获取授权链接…";
+      loginBtn.textContent = "获取链接…";
       let session;
       try {
         session = await api(`/api/users/${targetSlug()}/agy/login/start`, { method: "POST" });
@@ -1462,31 +2609,26 @@ async function viewAgy(main) {
       const sid = session.session_id;
       const slug = targetSlug();
       openModal(
-        "agy-cli 登录认证 (Google OAuth)",
+        "Google 账号登录授权",
         `
           <form id="agy-auth-form">
-            <p class="small muted" style="margin-top:0">
-              <strong>步骤 1：</strong>点击下方按钮在浏览器打开 Google 授权页并完成登录（会话 10 分钟内有效）。
-            </p>
+            <p class="small muted" style="margin-top:0">1. 打开授权页面完成 Google 登录：</p>
             <div class="row" style="margin-bottom:10px">
               <a class="btn btn-primary" href="${esc(session.auth_url)}" target="_blank" rel="noopener noreferrer">打开授权页面 ↗</a>
-              <button type="button" class="btn" id="al-copy-url">复制授权链接</button>
+              <button type="button" class="btn" id="al-copy-url">复制链接</button>
             </div>
-            <div class="code-box small" style="margin-bottom:14px;max-height:90px">${esc(session.auth_url)}</div>
-            <p class="small muted" style="margin-top:0">
-              <strong>步骤 2：</strong>授权成功后，将页面显示的 <strong>授权码</strong> 或 <strong>完整回调 URL</strong> 粘贴到下方：
-            </p>
+            <div class="code-box small" style="margin-bottom:14px;max-height:78px">${esc(session.auth_url)}</div>
             <div class="field">
-              <label for="al-code">授权码 / 回调 URL</label>
+              <label for="al-code">2. 粘贴授权码或回调 URL</label>
               <input id="al-code" type="text" required autocomplete="off" placeholder="4/0A... 或 https://antigravity.google/oauth-callback?code=..." />
             </div>
             <div class="field">
-              <label class="inline-check"><input type="checkbox" id="al-auto-rc" checked /> 认证完成后立即一键开启远程控制</label>
+              <label class="inline-check"><input type="checkbox" id="al-auto-rc" checked /> 登录完成后自动开启远程控制</label>
             </div>
             <div id="al-err" class="small" style="color:var(--danger);margin-bottom:10px"></div>
             <div class="row" style="justify-content:flex-end">
               <button type="button" class="btn" id="al-cancel">取消</button>
-              <button type="submit" class="btn btn-primary" id="al-submit">提交完成认证</button>
+              <button type="submit" class="btn btn-primary" id="al-submit">完成认证</button>
             </div>
           </form>
         `,
@@ -1510,7 +2652,7 @@ async function viewAgy(main) {
               const autoRc = document.getElementById("al-auto-rc").checked;
               errEl.textContent = "";
               subBtn.disabled = true;
-              subBtn.textContent = "正在验证授权…";
+              subBtn.textContent = "验证中…";
               try {
                 const res = await api(`/api/users/${slug}/agy/login/complete`, {
                   method: "POST",
@@ -1521,7 +2663,7 @@ async function viewAgy(main) {
                 });
                 completed = true;
                 closeModal();
-                toast("agy-cli 登录认证成功");
+                toast("账号认证成功");
                 if (autoRc && !res.status?.remote_control?.active) {
                   await viewAgy(main);
                   await startRemoteControl(res.status?.remote_control?.instance_name || "");
@@ -1529,9 +2671,9 @@ async function viewAgy(main) {
                   await viewAgy(main);
                 }
               } catch (err) {
-                errEl.textContent = `${err.message}（若授权码有误或超时，请关闭弹窗后重新发起认证）`;
+                errEl.textContent = `${err.message}（如需重试请关闭窗口后重新获取授权链接）`;
                 subBtn.disabled = false;
-                subBtn.textContent = "提交完成认证";
+                subBtn.textContent = "完成认证";
               }
             };
           },
@@ -1543,11 +2685,17 @@ async function viewAgy(main) {
   const logoutBtn = document.getElementById("agy-logout");
   if (logoutBtn) {
     logoutBtn.onclick = async () => {
-      if (!confirm("确认退出该用户的 agy-cli 登录并清除本地凭据？")) return;
+      const { confirmed } = await confirmModal({
+        title: "退出 CLI 账号",
+        message: "确认退出当前账号并清除已保存的登录凭据？",
+        confirmText: "退出账号",
+        danger: true,
+      });
+      if (!confirmed) return;
       logoutBtn.disabled = true;
       try {
         await api(`/api/users/${targetSlug()}/agy/logout`, { method: "POST" });
-        toast("已退出 agy-cli 登录");
+        toast("已退出登录");
         await viewAgy(main);
       } catch (err) {
         toast(err.message, "err");
@@ -1571,20 +2719,28 @@ async function viewAgy(main) {
         body: { raw: editor.value },
       });
       editor.value = res.raw;
-      toast("settings.json 已保存");
+      toast("配置已保存");
     } catch (err) {
       toast(err.message, "err");
     }
   };
   const applyTpl = async (mode) => {
-    if (mode === "replace" && !confirm("确认用管理员全局模板覆盖当前用户的 settings.json？")) return;
+    if (mode === "replace") {
+      const { confirmed } = await confirmModal({
+        title: "重置配置文件",
+        message: "确认用全局默认模板覆盖当前 settings.json？",
+        confirmText: "确认覆盖",
+        danger: true,
+      });
+      if (!confirmed) return;
+    }
     try {
       const res = await api(`/api/users/${targetSlug()}/agy/settings/apply-template`, {
         method: "POST",
         body: { mode },
       });
       editor.value = res.raw;
-      toast(mode === "replace" ? "已重置为管理员模板" : "已合并管理员模板");
+      toast(mode === "replace" ? "已重置为默认模板" : "已合并默认模板");
     } catch (err) {
       toast(err.message, "err");
     }
@@ -1593,12 +2749,13 @@ async function viewAgy(main) {
   document.getElementById("agy-replace").onclick = () => applyTpl("replace");
 }
 
+/* 6. Admin Users */
 function showLinkModal(title, url, expiresAt) {
   openModal(
     title,
     `
-      <p class="small muted">此一次性链接仅展示一次，过期时间：${esc(fmtTime(expiresAt))}</p>
-      <div class="code-box" style="margin-bottom:12px">${esc(url)}</div>
+      <p class="small muted" style="margin-top:0">有效期至 ${esc(fmtTime(expiresAt))}（单次有效）</p>
+      <div class="code-box" style="margin-bottom:14px">${esc(url)}</div>
       <div class="row" style="justify-content:flex-end">
         <button class="btn btn-primary" id="lnk-copy">复制链接</button>
         <button class="btn" id="lnk-done">关闭</button>
@@ -1617,16 +2774,19 @@ async function viewAdminUsers(main) {
   const { users } = await api("/api/admin/users");
   main.innerHTML = `
     <div class="page-head">
-      <h2>用户出入站管理</h2>
+      <div class="page-title-group">
+        <h2>用户管理</h2>
+        <p class="page-sub">管理账号生命周期、端口分配与代管工作台</p>
+      </div>
       <div class="row">
-        <button class="btn" id="au-import">扫描已有系统用户</button>
-        <button class="btn btn-primary" id="au-create">+ 创建新用户</button>
+        <button class="btn" id="au-import">同步系统用户</button>
+        <button class="btn btn-primary" id="au-create">+ 创建用户</button>
       </div>
     </div>
-    <div class="card">
+    <div class="card card-tight">
       <div class="table-wrap">
         <table>
-          <thead><tr><th>用户</th><th>角色</th><th>状态</th><th>端口段</th><th>密钥/路由</th><th>操作</th></tr></thead>
+          <thead><tr><th>用户</th><th>角色</th><th>状态</th><th>端口段</th><th>密钥 / 路由</th><th>操作</th></tr></thead>
           <tbody>
             ${users
               .map(
@@ -1638,11 +2798,11 @@ async function viewAdminUsers(main) {
                 </td>
                 <td>${roleBadge(u.role)}</td>
                 <td>${statusBadge(u.status)}</td>
-                <td class="mono small">${u.port_start ? `${u.port_start}–${u.port_end}` : "-"}</td>
-                <td class="small">${u.ssh_key_count} / ${u.route_count}</td>
+                <td class="mono small tabular">${u.port_start ? `${u.port_start}–${u.port_end}` : "-"}</td>
+                <td class="small tabular">${u.ssh_key_count} / ${u.route_count}</td>
                 <td>
                   <div class="row">
-                    <button class="btn btn-sm" data-manage="${esc(u.username)}">代管</button>
+                    <button class="btn btn-sm" data-manage="${esc(u.username)}">工作台</button>
                     <button class="btn btn-sm" data-edit="${esc(u.username)}">编辑</button>
                     ${
                       u.status === "unmanaged"
@@ -1651,7 +2811,7 @@ async function viewAdminUsers(main) {
                     }
                     ${
                       u.status === "active" || u.status === "pending"
-                        ? `<button class="btn btn-sm" data-reset="${esc(u.username)}">${u.status === "pending" ? "激活链接" : "重置链接"}</button>`
+                        ? `<button class="btn btn-sm" data-reset="${esc(u.username)}">${u.status === "pending" ? "激活链接" : "重置密码"}</button>`
                         : ""
                     }
                     ${
@@ -1659,7 +2819,7 @@ async function viewAdminUsers(main) {
                         ? u.status === "suspended"
                           ? `<button class="btn btn-sm" data-resume="${esc(u.username)}">恢复</button>
                              <button class="btn btn-sm btn-danger" data-delete="${esc(u.username)}">删除</button>`
-                          : `<button class="btn btn-sm btn-danger" data-suspend="${esc(u.username)}">冻结</button>`
+                          : `<button class="btn btn-sm btn-danger-outline" data-suspend="${esc(u.username)}">冻结</button>`
                         : ""
                     }
                   </div>
@@ -1676,7 +2836,7 @@ async function viewAdminUsers(main) {
   document.getElementById("au-import").onclick = async () => {
     try {
       const res = await api("/api/admin/users/import", { method: "POST" });
-      toast(`扫描完成，新增 ${res.imported.length} 个已有系统用户`);
+      toast(res.imported.length > 0 ? `已同步 ${res.imported.length} 个系统用户` : "没有发现新的系统用户");
       await viewAdminUsers(main);
     } catch (err) {
       toast(err.message, "err");
@@ -1685,11 +2845,11 @@ async function viewAdminUsers(main) {
 
   document.getElementById("au-create").onclick = () => {
     openModal(
-      "创建新用户（入站）",
+      "创建新用户",
       `
         <form id="cu-form">
           <div class="grid-2">
-            <div class="field"><label>Linux 用户名</label><input id="cu-user" type="text" pattern="[a-z][a-z0-9_-]{1,31}" required placeholder="alice" /></div>
+            <div class="field"><label>用户名 *</label><input id="cu-user" type="text" pattern="[a-z][a-z0-9_-]{1,31}" required placeholder="alice" /></div>
             <div class="field">
               <label>角色</label>
               <select id="cu-role">
@@ -1699,7 +2859,7 @@ async function viewAdminUsers(main) {
             </div>
           </div>
           <div class="grid-2">
-            <div class="field"><label>显示名</label><input id="cu-name" type="text" placeholder="Alice" /></div>
+            <div class="field"><label>显示名称</label><input id="cu-name" type="text" placeholder="Alice" /></div>
             <div class="field"><label>邮箱（可选）</label><input id="cu-email" type="email" /></div>
           </div>
           <div class="grid-2">
@@ -1755,11 +2915,11 @@ async function viewAdminUsers(main) {
     const u = users.find((x) => x.username === btn.dataset.edit);
     btn.onclick = () => {
       openModal(
-        `编辑用户 ${u.username}`,
+        `编辑用户 · ${u.username}`,
         `
           <form id="eu-form">
             <div class="grid-2">
-              <div class="field"><label>显示名</label><input id="eu-name" type="text" value="${esc(u.display_name)}" /></div>
+              <div class="field"><label>显示名称</label><input id="eu-name" type="text" value="${esc(u.display_name)}" /></div>
               <div class="field"><label>邮箱</label><input id="eu-email" type="email" value="${esc(u.email)}" /></div>
             </div>
             <div class="grid-2">
@@ -1809,11 +2969,11 @@ async function viewAdminUsers(main) {
     const uname = btn.dataset.adopt;
     btn.onclick = () => {
       openModal(
-        `纳管已有系统用户 ${uname}`,
+        `纳管系统用户 · ${uname}`,
         `
           <form id="ad-form">
             <div class="field">
-              <label>赋予角色</label>
+              <label>角色</label>
               <select id="ad-role">
                 <option value="user">普通用户</option>
                 ${state.me.role === "superadmin" ? '<option value="admin">管理员</option>' : ""}
@@ -1826,6 +2986,7 @@ async function viewAdminUsers(main) {
           </form>
         `,
         {
+          size: "sm",
           onMount: () => {
             document.getElementById("ad-cancel").onclick = closeModal;
             document.getElementById("ad-form").onsubmit = async (e) => {
@@ -1853,7 +3014,7 @@ async function viewAdminUsers(main) {
       const uname = btn.dataset.reset;
       try {
         const res = await api(`/api/admin/users/${encodeURIComponent(uname)}/reset-link`, { method: "POST" });
-        showLinkModal(`${uname} 一次性链接`, res.activation_url, res.expires_at);
+        showLinkModal(`${uname} 登录链接`, res.activation_url, res.expires_at);
       } catch (err) {
         toast(err.message, "err");
       }
@@ -1863,7 +3024,13 @@ async function viewAdminUsers(main) {
   main.querySelectorAll("[data-suspend]").forEach((btn) => {
     btn.onclick = async () => {
       const uname = btn.dataset.suspend;
-      if (!confirm(`确认冻结用户 ${uname}？将清空 SSH 公钥、锁定账号、停止 Rootless Docker 与 Nginx 路由并终止在线会话（保留家目录数据）。`)) return;
+      const { confirmed } = await confirmModal({
+        title: `冻结用户 ${uname}`,
+        message: "冻结后将暂停该用户的 SSH 登录、容器服务与反向代理路由；家目录数据保留，可随时恢复。",
+        confirmText: "冻结用户",
+        danger: true,
+      });
+      if (!confirmed) return;
       try {
         await api(`/api/admin/users/${encodeURIComponent(uname)}/suspend`, { method: "POST" });
         toast(`已冻结 ${uname}`);
@@ -1879,7 +3046,7 @@ async function viewAdminUsers(main) {
       const uname = btn.dataset.resume;
       try {
         await api(`/api/admin/users/${encodeURIComponent(uname)}/resume`, { method: "POST" });
-        toast(`已恢复 ${uname}（已重同步 SSH 公钥与路由）`);
+        toast(`已恢复 ${uname}`);
         await viewAdminUsers(main);
       } catch (err) {
         toast(err.message, "err");
@@ -1891,19 +3058,20 @@ async function viewAdminUsers(main) {
     const uname = btn.dataset.delete;
     btn.onclick = () => {
       openModal(
-        `彻底删除用户 ${uname}（二阶段出站）`,
+        `删除用户 · ${uname}`,
         `
-          <p class="small" style="color:var(--danger)">此操作将删除 Linux 系统账号、SSH 密钥、反向代理路由并释放端口段，不可撤销。</p>
+          <p class="small" style="color:var(--danger);margin-top:0">将移除系统账号、家目录、SSH 密钥与反向代理配置，并释放端口段。</p>
           <form id="du-form">
-            <div class="field"><label class="inline-check"><input type="checkbox" id="du-arch" checked /> 删除前先归档家目录至 /mnt/data/upanel-archives</label></div>
-            <div class="field"><label>请输入用户名 <span class="mono">${esc(uname)}</span> 确认</label><input id="du-confirm" type="text" required /></div>
+            <div class="field"><label class="inline-check"><input type="checkbox" id="du-arch" checked /> 删除前归档备份家目录</label></div>
+            <div class="field"><label>输入用户名 <span class="mono">${esc(uname)}</span> 确认</label><input id="du-confirm" type="text" required autocomplete="off" /></div>
             <div class="row" style="justify-content:flex-end">
               <button type="button" class="btn" id="du-cancel">取消</button>
-              <button type="submit" class="btn btn-danger">确认彻底删除</button>
+              <button type="submit" class="btn btn-danger">确认删除</button>
             </div>
           </form>
         `,
         {
+          size: "sm",
           onMount: () => {
             document.getElementById("du-cancel").onclick = closeModal;
             document.getElementById("du-form").onsubmit = async (e) => {
@@ -1915,7 +3083,7 @@ async function viewAdminUsers(main) {
                   `/api/admin/users/${encodeURIComponent(uname)}?confirm=${encodeURIComponent(confirmName)}&archive=${archive}`,
                   { method: "DELETE" }
                 );
-                toast(res.archive_path ? `已删除并归档至 ${res.archive_path}` : `已彻底删除 ${uname}`);
+                toast(res.archive_path ? `已删除并归档至 ${res.archive_path}` : `已删除 ${uname}`);
                 closeModal();
                 await viewAdminUsers(main);
               } catch (err) {
@@ -1929,6 +3097,7 @@ async function viewAdminUsers(main) {
   });
 }
 
+/* 7. Admin Domains */
 async function viewAdminDomains(main) {
   const [{ domains }, { labels }] = await Promise.all([
     api("/api/domains"),
@@ -1936,46 +3105,48 @@ async function viewAdminDomains(main) {
   ]);
   main.innerHTML = `
     <div class="page-head">
-      <h2>域名与证书</h2>
+      <div class="page-title-group">
+        <h2>域名与证书</h2>
+        <p class="page-sub">管理平台基础泛域名、源站证书与子域名保留词</p>
+      </div>
       <button class="btn btn-primary" id="ad-add-dom">+ 添加基础域名</button>
     </div>
-    <div class="card">
-      <h3>预配置基础域名</h3>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>域名</th><th>TLS 模式</th><th>证书到期</th><th>状态</th><th>操作</th></tr></thead>
-          <tbody>
-            ${
-              domains.length === 0
-                ? `<tr><td colspan="5" class="muted">暂无基础域名</td></tr>`
-                : domains
-                    .map(
-                      (d) => `
-              <tr>
-                <td class="mono">${esc(d.domain)}</td>
-                <td>${statusBadge(d.tls_mode)}</td>
-                <td class="small muted">${esc(fmtTime(d.cert_expires_at))}</td>
-                <td>${d.enabled ? statusBadge("active") : statusBadge("stopped")}</td>
-                <td>
-                  <div class="row">
-                    <button class="btn btn-sm btn-primary" data-up-cert="${d.id}" data-dom="${esc(d.domain)}">上传 CF 源站证书</button>
-                    <button class="btn btn-sm" data-tog-dom="${d.id}" data-en="${d.enabled ? 1 : 0}">${d.enabled ? "禁用" : "启用"}</button>
-                    <button class="btn btn-sm btn-danger" data-del-dom="${d.id}">删除</button>
-                  </div>
-                </td>
-              </tr>`
-                    )
-                    .join("")
-            }
-          </tbody>
-        </table>
-      </div>
+    <div class="card card-tight">
+      ${
+        domains.length === 0
+          ? `<div class="empty-state"><div class="empty-state-title">暂无基础域名</div></div>`
+          : `<div class="table-wrap">
+               <table>
+                 <thead><tr><th>域名</th><th>TLS 模式</th><th>证书到期</th><th>状态</th><th>操作</th></tr></thead>
+                 <tbody>
+                   ${domains
+                     .map(
+                       (d) => `
+                     <tr>
+                       <td class="mono" style="font-weight:600">${esc(d.domain)}</td>
+                       <td>${statusBadge(d.tls_mode)}</td>
+                       <td class="small muted">${esc(fmtTime(d.cert_expires_at))}</td>
+                       <td>${d.enabled ? statusBadge("active") : statusBadge("stopped")}</td>
+                       <td>
+                         <div class="row">
+                           <button class="btn btn-sm btn-primary" data-up-cert="${d.id}" data-dom="${esc(d.domain)}">配置证书</button>
+                           <button class="btn btn-sm" data-tog-dom="${d.id}" data-en="${d.enabled ? 1 : 0}">${d.enabled ? "禁用" : "启用"}</button>
+                           <button class="btn btn-sm btn-danger-outline" data-del-dom="${d.id}" data-dom="${esc(d.domain)}">删除</button>
+                         </div>
+                       </td>
+                     </tr>`
+                     )
+                     .join("")}
+                 </tbody>
+               </table>
+             </div>`
+      }
     </div>
     <div class="card">
-      <div class="row-between" style="margin-bottom:10px">
-        <h3 style="margin:0">子域名保留词表</h3>
+      <div class="row-between" style="margin-bottom:12px">
+        <h3 style="margin:0">子域名保留词</h3>
         <form id="rl-form" class="row">
-          <input id="rl-input" type="text" placeholder="新保留词" style="width:160px" required />
+          <input id="rl-input" type="text" placeholder="添加保留词" style="width:160px" required />
           <button class="btn btn-sm btn-primary" type="submit">添加</button>
         </form>
       </div>
@@ -1987,10 +3158,10 @@ async function viewAdminDomains(main) {
 
   document.getElementById("ad-add-dom").onclick = () => {
     openModal(
-      "添加预配置基础域名",
+      "添加基础域名",
       `
         <form id="dom-form">
-          <div class="field"><label>基础域名（如 example.com）</label><input id="df-dom" type="text" required placeholder="example.com" /></div>
+          <div class="field"><label>域名</label><input id="df-dom" type="text" required placeholder="example.com" /></div>
           <div class="row" style="justify-content:flex-end">
             <button type="button" class="btn" id="df-cancel">取消</button>
             <button type="submit" class="btn btn-primary">添加</button>
@@ -1998,6 +3169,7 @@ async function viewAdminDomains(main) {
         </form>
       `,
       {
+        size: "sm",
         onMount: () => {
           document.getElementById("df-cancel").onclick = closeModal;
           document.getElementById("dom-form").onsubmit = async (e) => {
@@ -2023,15 +3195,15 @@ async function viewAdminDomains(main) {
     btn.onclick = () => {
       const dom = btn.dataset.dom;
       openModal(
-        `上传 ${dom} 的 Cloudflare Origin Certificate`,
+        `配置源站证书 · ${dom}`,
         `
           <form id="cert-form">
-            <p class="small muted">上传后将校验证书与私钥匹配性，并自动重载所有关联子域名与门户的 443 配置。</p>
-            <div class="field"><label>Origin Certificate (PEM)</label><textarea id="cf-cert" class="code-input" style="min-height:110px" required></textarea></div>
-            <div class="field"><label>Private Key (PEM)</label><textarea id="cf-key" class="code-input" style="min-height:110px" required></textarea></div>
+            <p class="small muted" style="margin-top:0">更新后将自动应用至该域名下的所有 HTTPS 路由。</p>
+            <div class="field"><label>证书内容 (Certificate PEM)</label><textarea id="cf-cert" class="code-input" style="min-height:110px" required></textarea></div>
+            <div class="field"><label>私钥内容 (Private Key PEM)</label><textarea id="cf-key" class="code-input" style="min-height:110px" required></textarea></div>
             <div class="row" style="justify-content:flex-end">
               <button type="button" class="btn" id="cf-cancel">取消</button>
-              <button type="submit" class="btn btn-primary">验证并应用</button>
+              <button type="submit" class="btn btn-primary">保存并应用</button>
             </div>
           </form>
         `,
@@ -2048,7 +3220,7 @@ async function viewAdminDomains(main) {
                     key_pem: document.getElementById("cf-key").value,
                   },
                 });
-                toast("源站证书已应用并重载 Nginx");
+                toast("证书已生效");
                 closeModal();
                 await viewAdminDomains(main);
               } catch (err) {
@@ -2068,7 +3240,7 @@ async function viewAdminDomains(main) {
           method: "PATCH",
           body: { enabled: btn.dataset.en !== "1" },
         });
-        toast("已更新域名状态");
+        toast("状态已更新");
         await viewAdminDomains(main);
       } catch (err) {
         toast(err.message, "err");
@@ -2078,7 +3250,13 @@ async function viewAdminDomains(main) {
 
   main.querySelectorAll("[data-del-dom]").forEach((btn) => {
     btn.onclick = async () => {
-      if (!confirm("确认删除此基础域名？")) return;
+      const { confirmed } = await confirmModal({
+        title: "删除基础域名",
+        message: `确认删除基础域名 ${btn.dataset.dom}？`,
+        confirmText: "删除",
+        danger: true,
+      });
+      if (!confirmed) return;
       try {
         await api(`/api/admin/domains/${btn.dataset.delDom}`, { method: "DELETE" });
         toast("已删除基础域名");
@@ -2114,6 +3292,7 @@ async function viewAdminDomains(main) {
   });
 }
 
+/* 8. Admin Settings & Audit */
 async function viewAdminSettings(main) {
   const [sys, cfg, jobsRes, auditRes] = await Promise.all([
     api("/api/admin/system"),
@@ -2123,56 +3302,61 @@ async function viewAdminSettings(main) {
   ]);
   const w = sys.worker || {};
   main.innerHTML = `
-    <div class="page-head"><h2>全局配置与审计</h2></div>
+    <div class="page-head">
+      <div class="page-title-group">
+        <h2>系统与审计</h2>
+        <p class="page-sub">监控主机资源、维护全局默认配置与操作审计记录</p>
+      </div>
+    </div>
     <div class="grid-4">
-      <div class="stat-card"><div class="stat-label">Worker</div><div class="stat-value">${sys.worker_ok ? statusBadge("ready") : statusBadge("error")}</div></div>
-      <div class="stat-card"><div class="stat-label">Nginx</div><div class="stat-value">${w.nginx_running ? statusBadge("ready") : statusBadge("stopped")}</div></div>
-      <div class="stat-card"><div class="stat-label">数据盘可用</div><div class="stat-value mono">${w.disk_data ? fmtBytes(w.disk_data.free) : "-"}</div></div>
+      <div class="stat-card"><div class="stat-label">Worker 服务</div><div class="stat-value">${sys.worker_ok ? statusBadge("ready") : statusBadge("error")}</div></div>
+      <div class="stat-card"><div class="stat-label">Nginx 网关</div><div class="stat-value">${w.nginx_running ? statusBadge("ready") : statusBadge("stopped")}</div></div>
+      <div class="stat-card"><div class="stat-label">数据盘剩余</div><div class="stat-value mono">${w.disk_data ? fmtBytes(w.disk_data.free) : "-"}</div></div>
       <div class="stat-card"><div class="stat-label">活跃用户 / 路由</div><div class="stat-value mono">${sys.counts?.users_active ?? 0} / ${sys.counts?.routes_enabled ?? 0}</div></div>
     </div>
     <div class="card">
-      <h3>全局设置</h3>
+      <h3>全局默认参数</h3>
       <div class="field" style="max-width:240px">
         <label>新用户默认端口段大小</label>
         <input id="gs-pblock" type="number" min="5" max="2000" value="${esc(cfg.default_port_block_size)}" />
       </div>
       <div class="field">
-        <label>agy-cli 全局默认 settings.json 模板</label>
+        <label>Antigravity CLI 默认 settings.json 模板</label>
         <textarea id="gs-tpl" class="code-input">${esc(cfg.agy_default_settings_json)}</textarea>
       </div>
-      <button class="btn btn-primary" id="gs-save">保存全局设置</button>
+      <button class="btn btn-primary" id="gs-save">保存参数</button>
     </div>
-    <div class="card">
-      <h3>最近后台任务</h3>
+    <div class="card card-tight">
+      <div class="card-header"><h3>最近后台任务</h3></div>
+      ${
+        jobsRes.jobs.length === 0
+          ? `<div class="empty-state"><div class="small">暂无后台任务</div></div>`
+          : `<div class="table-wrap">
+               <table>
+                 <thead><tr><th>任务</th><th>目标用户</th><th>操作人</th><th>状态</th><th>时间</th></tr></thead>
+                 <tbody>
+                   ${jobsRes.jobs
+                     .map(
+                       (j) => `
+                     <tr>
+                       <td class="mono">${esc(j.action)}</td>
+                       <td class="mono">${esc(j.target_username || "-")}</td>
+                       <td class="mono">${esc(j.actor_username || "-")}</td>
+                       <td>${statusBadge(j.status)}</td>
+                       <td class="small muted">${esc(fmtTime(j.created_at))}</td>
+                     </tr>`
+                     )
+                     .join("")}
+                 </tbody>
+               </table>
+             </div>`
+      }
+    </div>
+    <div class="card card-tight">
+      <div class="card-header"><h3>操作审计日志</h3></div>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>动作</th><th>目标用户</th><th>执行者</th><th>状态</th><th>时间</th></tr></thead>
-          <tbody>
-            ${
-              jobsRes.jobs.length === 0
-                ? `<tr><td colspan="5" class="muted">暂无任务记录</td></tr>`
-                : jobsRes.jobs
-                    .map(
-                      (j) => `
-              <tr>
-                <td class="mono">${esc(j.action)}</td>
-                <td class="mono">${esc(j.target_username || "-")}</td>
-                <td class="mono">${esc(j.actor_username || "-")}</td>
-                <td>${statusBadge(j.status)}</td>
-                <td class="small muted">${esc(fmtTime(j.created_at))}</td>
-              </tr>`
-                    )
-                    .join("")
-            }
-          </tbody>
-        </table>
-      </div>
-    </div>
-    <div class="card">
-      <h3>审计日志</h3>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>时间</th><th>操作者</th><th>动作</th><th>目标</th><th>IP</th></tr></thead>
+          <thead><tr><th>时间</th><th>操作人</th><th>动作</th><th>对象</th><th>来源 IP</th></tr></thead>
           <tbody>
             ${auditRes.logs
               .map(
@@ -2202,13 +3386,14 @@ async function viewAdminSettings(main) {
         },
       });
       document.getElementById("gs-tpl").value = res.agy_default_settings_json;
-      toast("全局设置已保存");
+      toast("全局参数已保存");
     } catch (err) {
       toast(err.message, "err");
     }
   };
 }
 
+/* Boot */
 async function boot() {
   const savedTheme = localStorage.getItem("upanel_theme");
   if (savedTheme === "dark" || savedTheme === "light") {

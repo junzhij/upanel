@@ -5,8 +5,14 @@ from shared.validators import (
     ValidationError,
     is_subdomain_or_equal,
     validate_client_max_body,
+    validate_container_env,
+    validate_container_ports,
+    validate_container_volumes,
+    validate_docker_image_ref,
+    validate_docker_name,
     validate_domain,
     validate_home_dir,
+    validate_ip_addr,
     validate_json_object,
     validate_password,
     validate_pem_bundle,
@@ -14,6 +20,7 @@ from shared.validators import (
     validate_port_block,
     validate_ssh_pubkey_line,
     validate_subdomain_label,
+    validate_subnet_cidr,
     validate_username,
 )
 
@@ -122,3 +129,86 @@ def test_json_object_and_pem_and_password():
     with pytest.raises(ValidationError):
         validate_password("short")
     assert validate_password("long-enough-pw") == "long-enough-pw"
+
+
+def test_docker_resource_validators():
+    assert validate_docker_name("web-app_1.0") == "web-app_1.0"
+    assert validate_docker_name("", required=False) == ""
+    for bad_name in ["-flag", ".dot", "a/b", "a b", ""]:
+        with pytest.raises(ValidationError):
+            validate_docker_name(bad_name)
+
+    assert validate_docker_image_ref("nginx:1.27-alpine") == "nginx:1.27-alpine"
+    assert validate_docker_image_ref("ghcr.io/org/app:v1@sha256:abcdef0123") == "ghcr.io/org/app:v1@sha256:abcdef0123"
+    for bad_img in ["", "-option", "repo/../evil:latest", "bad space:1", "semi;colon"]:
+        with pytest.raises(ValidationError):
+            validate_docker_image_ref(bad_img)
+
+    ports = validate_container_ports(
+        [{"host_port": 20105, "container_port": 80, "protocol": "TCP", "bind_ip": "127.0.0.1"}],
+        port_start=20100,
+        port_end=20199,
+    )
+    assert ports == [
+        {"bind_ip": "127.0.0.1", "host_port": 20105, "container_port": 80, "protocol": "tcp"}
+    ]
+    with pytest.raises(ValidationError, match="outside assigned range"):
+        validate_container_ports(
+            [{"host_port": 20050, "container_port": 80}],
+            port_start=20100,
+            port_end=20199,
+        )
+    with pytest.raises(ValidationError):
+        validate_container_ports(
+            [{"host_port": 20105, "container_port": 80, "bind_ip": "192.168.1.1"}],
+            port_start=20100,
+            port_end=20199,
+        )
+
+    assert validate_container_env({"APP_ENV": "prod", "PORT": "8080"}) == [
+        ("APP_ENV", "prod"),
+        ("PORT", "8080"),
+    ]
+    with pytest.raises(ValidationError):
+        validate_container_env({"1INVALID": "x"})
+    with pytest.raises(ValidationError):
+        validate_container_env({" BAD ": "line1\nline2"})
+
+    vols = validate_container_volumes(
+        [
+            {"source": "pg_data", "target": "/var/lib/postgresql/data", "readonly": False},
+            {"source": "~/site", "target": "/usr/share/nginx/html", "readonly": True},
+            {"source": "logs/app", "target": "/var/log/app"},
+        ],
+        home_dir="/mnt/data/home/alice",
+    )
+    assert vols[0] == {
+        "kind": "volume",
+        "source": "pg_data",
+        "target": "/var/lib/postgresql/data",
+        "readonly": False,
+    }
+    assert vols[1] == {
+        "kind": "bind",
+        "source": "/mnt/data/home/alice/site",
+        "target": "/usr/share/nginx/html",
+        "readonly": True,
+    }
+    assert vols[2]["source"] == "/mnt/data/home/alice/logs/app"
+
+    for bad_vol in [
+        [{"source": "/etc/passwd", "target": "/mnt/passwd"}],
+        [{"source": "~/../../etc", "target": "/mnt/etc"}],
+        [{"source": "/mnt/data/home/alice_other/data", "target": "/data"}],
+        [{"source": "pg_data", "target": "/"}],
+        [{"source": "pg_data", "target": "relative/path"}],
+    ]:
+        with pytest.raises(ValidationError):
+            validate_container_volumes(bad_vol, home_dir="/mnt/data/home/alice")
+
+    assert validate_subnet_cidr("172.28.0.0/16") == "172.28.0.0/16"
+    assert validate_ip_addr("172.28.0.1") == "172.28.0.1"
+    with pytest.raises(ValidationError):
+        validate_subnet_cidr("not-a-subnet")
+    with pytest.raises(ValidationError):
+        validate_ip_addr("999.0.0.1")

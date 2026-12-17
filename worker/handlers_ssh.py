@@ -8,6 +8,8 @@ from typing import Any
 
 from shared.validators import (
     ValidationError,
+    validate_keygen_type,
+    validate_passphrase,
     validate_ssh_pubkey_line,
     validate_username,
 )
@@ -83,6 +85,54 @@ def sync_authorized_keys(
         chown_fn=cfg.chown_fn,
     )
     return {"username": uname, "count": len(normalized_lines), "path": target}
+
+
+def generate_keypair(
+    cfg: WorkerConfig,
+    *,
+    key_type: Any = "ed25519",
+    comment: Any = "",
+    passphrase: Any = "",
+) -> dict[str, str]:
+    """Generate an ephemeral OpenSSH keypair via ssh-keygen.
+
+    The temporary directory (mode 0700) is deleted immediately upon return;
+    the private key is never written to persistent storage by the worker.
+    """
+    ktype = validate_keygen_type(key_type)
+    pw = validate_passphrase(passphrase)
+    cmt = ""
+    if isinstance(comment, str):
+        cmt = "".join(ch for ch in comment.strip() if 32 <= ord(ch) < 127)[:128]
+
+    with tempfile.TemporaryDirectory(prefix="upanel-gen-") as td:
+        os.chmod(td, 0o700)
+        priv_path = os.path.join(td, "id_key")
+        argv = ["ssh-keygen", "-q", "-t", ktype, "-C", cmt, "-f", priv_path, "-N", pw]
+        if ktype == "rsa":
+            argv.extend(["-b", "4096"])
+        elif ktype == "ecdsa":
+            argv.extend(["-b", "256"])
+
+        proc = cfg.cmd_runner(argv, timeout=30.0)
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout or "ssh-keygen failed").strip()
+            raise RuntimeError(f"ssh-keygen failed: {detail}")
+
+        with open(priv_path, "r", encoding="utf-8") as fh:
+            private_key = fh.read()
+        with open(priv_path + ".pub", "r", encoding="utf-8") as fh:
+            pub_raw = fh.read().strip()
+
+    info = validate_pubkey(cfg, pub_raw)
+    return {
+        "private_key": private_key,
+        "public_key": info["public_key"],
+        "key_type": info["key_type"],
+        "fingerprint": info["fingerprint"],
+        "bits": info["bits"],
+        "comment": cmt,
+    }
 
 
 def read_user_authorized_keys(

@@ -82,6 +82,8 @@ ALLOWED_SSH_KEY_TYPES = frozenset(
 ALLOWED_ROLES = frozenset({"superadmin", "admin", "user"})
 ALLOWED_DOCKER_OPS = frozenset({"start", "stop", "restart"})
 ALLOWED_TLS_MODES = frozenset({"cf_origin", "http_only"})
+ALLOWED_KEYGEN_TYPES = frozenset({"ed25519", "rsa", "ecdsa"})
+SSH_HOST_ALIAS_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
 
 class ValidationError(ValueError):
@@ -324,6 +326,33 @@ def validate_tls_mode(mode: Any) -> str:
     if not isinstance(mode, str) or mode not in ALLOWED_TLS_MODES:
         raise ValidationError("TLS mode must be cf_origin or http_only")
     return mode
+
+
+def validate_keygen_type(key_type: Any) -> str:
+    if not isinstance(key_type, str) or key_type.strip().lower() not in ALLOWED_KEYGEN_TYPES:
+        raise ValidationError("Key type must be ed25519, rsa, or ecdsa")
+    return key_type.strip().lower()
+
+
+def validate_passphrase(passphrase: Any) -> str:
+    if passphrase is None:
+        return ""
+    if not isinstance(passphrase, str):
+        raise ValidationError("Passphrase must be a string")
+    if len(passphrase) > 256 or any(ch in passphrase for ch in ("\x00", "\n", "\r")):
+        raise ValidationError("Passphrase contains invalid characters or is too long")
+    return passphrase
+
+
+def validate_ssh_host_alias(alias: Any) -> str:
+    if not isinstance(alias, str):
+        raise ValidationError("Host alias must be a string")
+    cleaned = alias.strip()
+    if not SSH_HOST_ALIAS_RE.fullmatch(cleaned) or cleaned in (".", ".."):
+        raise ValidationError(
+            "Host alias must be 1-64 characters using only letters, digits, '.', '_' or '-'"
+        )
+    return cleaned
 
 
 def is_subdomain_or_equal(candidate: str, base: str) -> bool:

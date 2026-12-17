@@ -51,6 +51,19 @@ class MockWorker:
         if action == "ssh.sync":
             self.synced_keys[p["username"]] = list(p["keys"])
             return {"username": p["username"], "count": len(p["keys"])}
+        if action == "ssh.generate":
+            ktype = p.get("key_type", "ed25519")
+            pub = _pubkey(f"gen-{ktype}")
+            ssh_type, norm, _ = validate_ssh_pubkey_line(pub)
+            fp = "SHA256:" + base64.b64encode(hashlib.sha256(norm.encode()).digest()).decode().rstrip("=")
+            return {
+                "private_key": "-----BEGIN OPENSSH PRIVATE KEY-----\nMOCK-PRIVATE-KEY-SECRET\n-----END OPENSSH PRIVATE KEY-----\n",
+                "public_key": norm,
+                "key_type": ssh_type,
+                "fingerprint": fp,
+                "bits": "256",
+                "comment": p.get("comment", ""),
+            }
         if action == "nginx.sync_route":
             r = p["route"]
             self.routes[r["id"]] = r
@@ -370,3 +383,33 @@ def test_custom_domain_cert_issuance_and_worker_ipc_roundtrip(env, tmp_path):
     assert jr["status"] == "succeeded", jr
     routes = admin.get("/api/users/me/routes").json()["routes"]
     assert routes[0]["cert_status"] == "issued"
+
+
+def test_ssh_keygen_endpoint_never_persists_private_key(env):
+    app, worker, settings = env
+    admin, ah = _login(app, "opsadmin", "AdminPass123!")
+
+    r = admin.post(
+        "/api/users/me/ssh-keys/generate",
+        headers=ah,
+        json={
+            "title": "Work Laptop",
+            "key_type": "ed25519",
+            "host_alias": "mybox",
+            "passphrase": "super-secret-passphrase",
+        },
+    )
+    assert r.status_code == 200, r.text
+    assert "no-store" in r.headers.get("cache-control", "")
+    body = r.json()
+    assert "MOCK-PRIVATE-KEY-SECRET" in body["private_key"]
+    assert body["filename"] == "id_ed25519_mybox"
+    assert "Host mybox\n" in body["ssh_config"]
+    assert "IdentityFile ~/.ssh/id_ed25519_mybox\n" in body["ssh_config"]
+    assert "IdentitiesOnly yes\n" in body["ssh_config"]
+    assert len(worker.synced_keys["opsadmin"]) == 1
+
+    # Private key and passphrase must NEVER be stored in SQLite
+    raw_db = open(settings.db_path, "rb").read()
+    assert b"MOCK-PRIVATE-KEY-SECRET" not in raw_db
+    assert b"super-secret-passphrase" not in raw_db

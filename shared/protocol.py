@@ -22,6 +22,7 @@ ALLOWED_ACTIONS = frozenset(
         "user.delete",
         "ssh.validate",
         "ssh.sync",
+        "ssh.generate",
         "nginx.write_cert",
         "nginx.sync_route",
         "nginx.delete_route",

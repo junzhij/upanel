@@ -112,6 +112,13 @@ def dispatch_request(cfg: WorkerConfig, req: dict[str, Any]) -> dict[str, Any]:
             result = handlers_ssh.sync_authorized_keys(
                 cfg, params.get("username"), params.get("keys")
             )
+        elif action == "ssh.generate":
+            result = handlers_ssh.generate_keypair(
+                cfg,
+                key_type=params.get("key_type", "ed25519"),
+                comment=params.get("comment", ""),
+                passphrase=params.get("passphrase", ""),
+            )
         elif action == "nginx.write_cert":
             result = handlers_nginx.write_cert(
                 cfg, params.get("domain"), params.get("cert_pem"), params.get("key_pem")

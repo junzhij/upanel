@@ -127,7 +127,197 @@ async function api(path, opts = {}) {
   return data;
 }
 
-function openModal(title, bodyHtml, { onMount } = {}) {
+function downloadText(filename, content) {
+  const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function buildSshConfig({ alias, host, user, port, identityFile }) {
+  const safe = (s, fallback) => String(s || fallback).replace(/[\r\n\0]/g, "").trim() || fallback;
+  const a = safe(alias, `upanel-${user}`);
+  const h = safe(host, state.sshHost || "example.com");
+  const u = safe(user, "user");
+  const p = Number(port) > 0 && Number(port) <= 65535 ? Number(port) : 22;
+  const idf = safe(identityFile, "~/.ssh/id_ed25519");
+  return [
+    `Host ${a}`,
+    `    HostName ${h}`,
+    `    User ${u}`,
+    `    Port ${p}`,
+    `    IdentityFile ${idf}`,
+    `    IdentitiesOnly yes`,
+    `    ServerAliveInterval 60`,
+    `    ServerAliveCountMax 3`,
+    "",
+  ].join("\n");
+}
+
+function openSshConfigModal({ username, defaultAlias, defaultIdentityFile }) {
+  openModal(
+    "生成 ~/.ssh/config 配置",
+    `
+      <div class="grid-2">
+        <div class="field"><label>Host 别名</label><input id="sc-alias" type="text" value="${esc(defaultAlias || `upanel-${username}`)}" /></div>
+        <div class="field"><label>主机地址 (HostName)</label><input id="sc-host" type="text" value="${esc(state.sshHost)}" /></div>
+      </div>
+      <div class="grid-2">
+        <div class="field"><label>用户名 (User)</label><input id="sc-user" type="text" value="${esc(username)}" /></div>
+        <div class="field"><label>端口 (Port)</label><input id="sc-port" type="number" min="1" max="65535" value="22" /></div>
+      </div>
+      <div class="field"><label>私钥路径 (IdentityFile)</label><input id="sc-id" type="text" value="${esc(defaultIdentityFile || "~/.ssh/id_ed25519")}" /></div>
+      <div class="field">
+        <div class="row-between"><label style="margin:0">~/.ssh/config 片段</label>
+          <div class="row">
+            <button type="button" class="btn btn-sm" id="sc-copy">复制 config</button>
+            <button type="button" class="btn btn-sm" id="sc-dl">下载文件</button>
+          </div>
+        </div>
+        <div id="sc-preview" class="code-box"></div>
+      </div>
+      <div class="field">
+        <div class="row-between"><label style="margin:0">一键追加命令</label>
+          <div class="row">
+            <button type="button" class="btn btn-sm" id="sc-copy-sh">复制 macOS/Linux</button>
+            <button type="button" class="btn btn-sm" id="sc-copy-ps">复制 PowerShell</button>
+          </div>
+        </div>
+        <div id="sc-cmd" class="code-box small"></div>
+      </div>
+      <div class="row" style="justify-content:flex-end">
+        <button type="button" class="btn btn-primary" id="sc-close">完成</button>
+      </div>
+    `,
+    {
+      onMount: () => {
+        let curCfg = "";
+        let curSh = "";
+        let curPs = "";
+        const refresh = () => {
+          const alias = document.getElementById("sc-alias").value.trim() || `upanel-${username}`;
+          const host = document.getElementById("sc-host").value.trim() || state.sshHost;
+          const user = document.getElementById("sc-user").value.trim() || username;
+          const port = document.getElementById("sc-port").value;
+          const identityFile = document.getElementById("sc-id").value.trim() || "~/.ssh/id_ed25519";
+          curCfg = buildSshConfig({ alias, host, user, port, identityFile });
+          curSh = `mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat <<'EOF' >> ~/.ssh/config\n\n${curCfg}EOF\nchmod 600 ~/.ssh/config\n# 连接测试：ssh ${alias}`;
+          curPs = `New-Item -ItemType Directory -Force -Path "$HOME\\.ssh" | Out-Null\n@"\n\n${curCfg.trimEnd()}\n"@ | Add-Content -Encoding UTF8 "$HOME\\.ssh\\config"\n# 连接测试：ssh ${alias}`;
+          document.getElementById("sc-preview").textContent = curCfg;
+          document.getElementById("sc-cmd").textContent = curSh;
+        };
+        ["sc-alias", "sc-host", "sc-user", "sc-port", "sc-id"].forEach((id) => {
+          document.getElementById(id).oninput = refresh;
+        });
+        refresh();
+        document.getElementById("sc-copy").onclick = () => copyText(curCfg);
+        document.getElementById("sc-dl").onclick = () => downloadText("ssh_config", curCfg);
+        document.getElementById("sc-copy-sh").onclick = () => copyText(curSh);
+        document.getElementById("sc-copy-ps").onclick = () => copyText(curPs);
+        document.getElementById("sc-close").onclick = closeModal;
+      },
+    }
+  );
+}
+
+function openGeneratedKeyResultModal(res, username) {
+  openModal(
+    "SSH 密钥对已生成（仅展示一次）",
+    `
+      <p class="small" style="color:var(--warning);margin-top:0">
+        私钥<strong>不会</strong>保存在服务器或数据库中，关闭此窗口后将无法再次查看。请立即下载并妥善保管私钥。
+      </p>
+      <div class="row-between" style="margin-bottom:10px">
+        <span class="mono small muted">${esc(res.key.fingerprint)}</span>
+        <div class="row">
+          <button type="button" class="btn btn-sm btn-primary" id="gk-dl-priv">下载私钥 (${esc(res.filename)})</button>
+          <button type="button" class="btn btn-sm" id="gk-copy-priv">复制私钥</button>
+        </div>
+      </div>
+      <div class="field">
+        <label>私钥内容 (OpenSSH PEM)</label>
+        <textarea class="code-input" style="min-height:110px" readonly>${esc(res.private_key)}</textarea>
+      </div>
+      <div class="grid-2">
+        <div class="field"><label>Host 别名</label><input id="gk-alias" type="text" value="${esc(res.host_alias)}" /></div>
+        <div class="field"><label>私钥路径 (IdentityFile)</label><input id="gk-idf" type="text" value="~/.ssh/${esc(res.filename)}" /></div>
+      </div>
+      <div class="field">
+        <div class="row-between"><label style="margin:0">~/.ssh/config 片段</label>
+          <div class="row">
+            <button type="button" class="btn btn-sm" id="gk-copy-cfg">复制 config</button>
+            <button type="button" class="btn btn-sm" id="gk-dl-cfg">下载 config</button>
+          </div>
+        </div>
+        <div id="gk-cfg" class="code-box"></div>
+      </div>
+      <div class="field">
+        <div class="tabs" style="margin-bottom:8px">
+          <button type="button" class="tab-btn active" data-gk-os="sh">macOS / Linux 一键配置</button>
+          <button type="button" class="tab-btn" data-gk-os="ps">Windows PowerShell</button>
+        </div>
+        <div id="gk-setup" class="code-box small"></div>
+        <div class="row" style="margin-top:6px">
+          <button type="button" class="btn btn-sm" id="gk-copy-setup">复制一键命令</button>
+          <span class="muted small">先点击上方「下载私钥」保存到 Downloads，再在本地终端运行此命令。</span>
+        </div>
+      </div>
+      <div class="row" style="justify-content:flex-end">
+        <button type="button" class="btn btn-primary" id="gk-done">我已保存私钥，关闭</button>
+      </div>
+    `,
+    {
+      backdropClose: false,
+      onMount: (body) => {
+        let osTab = "sh";
+        let curCfg = res.ssh_config;
+        let curSh = "";
+        let curPs = "";
+        const refresh = () => {
+          const alias = document.getElementById("gk-alias").value.trim() || res.host_alias;
+          const idf = document.getElementById("gk-idf").value.trim() || `~/.ssh/${res.filename}`;
+          curCfg = buildSshConfig({ alias, host: state.sshHost, user: username, port: 22, identityFile: idf });
+          curSh =
+            `mkdir -p ~/.ssh && chmod 700 ~/.ssh\n` +
+            `mv ~/Downloads/${res.filename} ~/.ssh/${res.filename} && chmod 600 ~/.ssh/${res.filename}\n` +
+            `cat <<'EOF' >> ~/.ssh/config\n\n${curCfg}EOF\n` +
+            `chmod 600 ~/.ssh/config\n` +
+            `ssh ${alias}`;
+          curPs =
+            `New-Item -ItemType Directory -Force -Path "$HOME\\.ssh" | Out-Null\n` +
+            `Move-Item "$HOME\\Downloads\\${res.filename}" "$HOME\\.ssh\\${res.filename}" -Force\n` +
+            `@"\n\n${curCfg.trimEnd()}\n"@ | Add-Content -Encoding UTF8 "$HOME\\.ssh\\config"\n` +
+            `ssh ${alias}`;
+          document.getElementById("gk-cfg").textContent = curCfg;
+          document.getElementById("gk-setup").textContent = osTab === "sh" ? curSh : curPs;
+        };
+        document.getElementById("gk-alias").oninput = refresh;
+        document.getElementById("gk-idf").oninput = refresh;
+        body.querySelectorAll("[data-gk-os]").forEach((t) => {
+          t.onclick = () => {
+            osTab = t.dataset.gkOs;
+            body.querySelectorAll("[data-gk-os]").forEach((x) => x.classList.toggle("active", x === t));
+            refresh();
+          };
+        });
+        refresh();
+        document.getElementById("gk-dl-priv").onclick = () => downloadText(res.filename, res.private_key);
+        document.getElementById("gk-copy-priv").onclick = () => copyText(res.private_key);
+        document.getElementById("gk-copy-cfg").onclick = () => copyText(curCfg);
+        document.getElementById("gk-dl-cfg").onclick = () => downloadText("ssh_config", curCfg);
+        document.getElementById("gk-copy-setup").onclick = () => copyText(osTab === "sh" ? curSh : curPs);
+        document.getElementById("gk-done").onclick = closeModal;
+      },
+    }
+  );
+}
+
+function openModal(title, bodyHtml, { onMount, backdropClose = true } = {}) {
   modalRoot.innerHTML = `
     <div class="modal-card">
       <div class="row-between" style="margin-bottom:10px">
@@ -140,7 +330,7 @@ function openModal(title, bodyHtml, { onMount } = {}) {
   modalRoot.classList.remove("hidden");
   document.getElementById("modal-close-x").onclick = closeModal;
   modalRoot.onclick = (e) => {
-    if (e.target === modalRoot) closeModal();
+    if (backdropClose && e.target === modalRoot) closeModal();
   };
   if (onMount) onMount(document.getElementById("modal-body"));
 }
@@ -562,6 +752,7 @@ async function viewOverview(main) {
       <div class="row-between" style="margin-bottom:10px">
         <div class="code-box" style="flex:1">${esc(sshCmd)}</div>
         <button class="btn" id="copy-ssh">复制命令</button>
+        <button class="btn" id="ov-ssh-cfg">生成 ~/.ssh/config</button>
       </div>
       <p class="muted small" style="margin:0">
         家目录：<span class="mono">${esc(u.home_dir)}</span> · 本机 SSH 仅允许公钥登录，请在「SSH 密钥」页面托管公钥。
@@ -569,6 +760,8 @@ async function viewOverview(main) {
     </div>
   `;
   document.getElementById("copy-ssh").onclick = () => copyText(sshCmd);
+  document.getElementById("ov-ssh-cfg").onclick = () =>
+    openSshConfigModal({ username: u.username });
 }
 
 async function viewSshKeys(main) {
@@ -577,7 +770,11 @@ async function viewSshKeys(main) {
   main.innerHTML = `
     <div class="page-head">
       <h2>SSH 公钥托管</h2>
-      <button class="btn btn-primary" id="btn-add-key">+ 添加公钥</button>
+      <div class="row">
+        <button class="btn" id="btn-ssh-cfg">生成 ~/.ssh/config</button>
+        <button class="btn" id="btn-gen-key">+ 生成密钥对 (keygen)</button>
+        <button class="btn btn-primary" id="btn-add-key">+ 添加公钥</button>
+      </div>
     </div>
     <div class="card">
       <p class="muted small" style="margin-top:0">
@@ -620,6 +817,77 @@ async function viewSshKeys(main) {
       </div>
     </div>
   `;
+
+  document.getElementById("btn-ssh-cfg").onclick = () =>
+    openSshConfigModal({ username: state.targetProfile.username });
+
+  document.getElementById("btn-gen-key").onclick = () => {
+    const uname = state.targetProfile.username;
+    openModal(
+      "使用 ssh-keygen 生成密钥对",
+      `
+        <form id="gen-key-form">
+          <p class="small muted" style="margin-top:0">
+            由宿主机 <span class="mono">ssh-keygen</span> 在隔离临时目录生成：公钥自动托管并同步生效，私钥仅通过本次 HTTPS 响应返回一次，<strong>绝不落盘保存</strong>。
+          </p>
+          <div class="grid-2">
+            <div class="field"><label>备注名（可选）</label><input id="gkf-title" type="text" placeholder="MacBook / Laptop" /></div>
+            <div class="field">
+              <label>密钥算法</label>
+              <select id="gkf-type">
+                <option value="ed25519" selected>Ed25519（推荐）</option>
+                <option value="rsa">RSA 4096</option>
+                <option value="ecdsa">ECDSA (P-256)</option>
+              </select>
+            </div>
+          </div>
+          <div class="grid-2">
+            <div class="field"><label>SSH Config Host 别名</label><input id="gkf-alias" type="text" value="upanel-${esc(uname)}" pattern="[A-Za-z0-9._-]{1,64}" required /></div>
+            <div class="field"><label>私钥保护口令（可选，留空无口令）</label><input id="gkf-pass" type="password" autocomplete="new-password" /></div>
+          </div>
+          ${
+            admin
+              ? `<div class="field"><label class="inline-check"><input type="checkbox" id="gkf-lock" /> 管理员锁定（普通用户不可删除）</label></div>`
+              : ""
+          }
+          <div class="row" style="justify-content:flex-end">
+            <button type="button" class="btn" id="gkf-cancel">取消</button>
+            <button type="submit" class="btn btn-primary" id="gkf-submit">立即生成并托管公钥</button>
+          </div>
+        </form>
+      `,
+      {
+        onMount: () => {
+          document.getElementById("gkf-cancel").onclick = closeModal;
+          document.getElementById("gen-key-form").onsubmit = async (e) => {
+            e.preventDefault();
+            const btn = document.getElementById("gkf-submit");
+            btn.disabled = true;
+            btn.textContent = "正在生成…";
+            try {
+              const res = await api(`/api/users/${targetSlug()}/ssh-keys/generate`, {
+                method: "POST",
+                body: {
+                  title: document.getElementById("gkf-title").value.trim(),
+                  key_type: document.getElementById("gkf-type").value,
+                  host_alias: document.getElementById("gkf-alias").value.trim(),
+                  passphrase: document.getElementById("gkf-pass").value,
+                  locked_by_admin: Boolean(document.getElementById("gkf-lock")?.checked),
+                },
+              });
+              toast("密钥对已生成并同步公钥");
+              await viewSshKeys(main);
+              openGeneratedKeyResultModal(res, uname);
+            } catch (err) {
+              btn.disabled = false;
+              btn.textContent = "立即生成并托管公钥";
+              toast(err.message, "err");
+            }
+          };
+        },
+      }
+    );
+  };
 
   document.getElementById("btn-add-key").onclick = () => {
     openModal(

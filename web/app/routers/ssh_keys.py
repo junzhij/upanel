@@ -5,20 +5,25 @@ from __future__ import annotations
 import sqlite3
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 
 from shared.validators import (
     ValidationError,
     validate_key_title,
+    validate_keygen_type,
+    validate_passphrase,
+    validate_ssh_host_alias,
     validate_ssh_pubkey_line,
 )
+from web.app.config import Settings
 from web.app.db import record_audit, utc_now
 from web.app.deps import (
     AuthContext,
     get_client_ip,
     get_current_auth,
     get_db,
+    get_settings,
     get_worker,
     resolve_target_user,
 )
@@ -31,6 +36,14 @@ router = APIRouter(prefix="/api/users/{target}/ssh-keys", tags=["ssh-keys"])
 class AddKeyRequest(BaseModel):
     title: str = ""
     public_key: str
+    locked_by_admin: bool = False
+
+
+class GenerateKeyRequest(BaseModel):
+    title: str = ""
+    key_type: str = "ed25519"
+    passphrase: str = ""
+    host_alias: str = ""
     locked_by_admin: bool = False
 
 
@@ -136,6 +149,109 @@ def add_key(
     conn.commit()
     row = conn.execute("SELECT * FROM ssh_keys WHERE id = ?", (key_id,)).fetchone()
     return {"key": _serialize_key(row)}
+
+
+@router.post("/generate")
+def generate_key(
+    payload: GenerateKeyRequest,
+    request: Request,
+    response: Response,
+    auth: AuthContext = Depends(get_current_auth),
+    user: sqlite3.Row = Depends(resolve_target_user),
+    settings: Settings = Depends(get_settings),
+    conn: sqlite3.Connection = Depends(get_db),
+    worker: WorkerClient = Depends(get_worker),
+) -> dict[str, Any]:
+    username = str(user["username"])
+    try:
+        key_type = validate_keygen_type(payload.key_type)
+        passphrase = validate_passphrase(payload.passphrase)
+        alias_raw = payload.host_alias.strip() if payload.host_alias else f"upanel-{username}"
+        host_alias = validate_ssh_host_alias(alias_raw)
+        title = validate_key_title(payload.title or f"{host_alias} ({key_type})")
+    except ValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    comment = f"{username}@{settings.ssh_host}"
+    try:
+        gen = worker.call(
+            "ssh.generate",
+            {"key_type": key_type, "comment": comment, "passphrase": passphrase},
+            timeout=30.0,
+        )
+    except WorkerError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    locked = 1 if (payload.locked_by_admin and auth.is_admin) else 0
+    cur = conn.execute(
+        """
+        INSERT INTO ssh_keys
+            (user_id, title, key_type, public_key, fingerprint,
+             locked_by_admin, added_by, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            user["id"],
+            title,
+            gen["key_type"],
+            gen["public_key"],
+            gen["fingerprint"],
+            locked,
+            int(auth.user["id"]),
+            utc_now(),
+        ),
+    )
+    key_id = int(cur.lastrowid)
+    conn.commit()
+
+    if user["status"] != "suspended":
+        try:
+            sync_user_ssh_keys(conn, worker, int(user["id"]), username)
+        except WorkerError as exc:
+            conn.execute("DELETE FROM ssh_keys WHERE id = ?", (key_id,))
+            conn.commit()
+            raise HTTPException(
+                status_code=500, detail=f"Failed to sync authorized_keys: {exc}"
+            ) from exc
+
+    record_audit(
+        conn,
+        actor_user_id=int(auth.user["id"]),
+        actor_username=str(auth.user["username"]),
+        action="ssh_key.generate",
+        target=username,
+        detail={
+            "fingerprint": gen["fingerprint"],
+            "key_type": gen["key_type"],
+            "has_passphrase": bool(passphrase),
+            "locked": bool(locked),
+        },
+        ip_address=get_client_ip(request),
+    )
+    conn.commit()
+
+    filename = f"id_{key_type}_{host_alias}"
+    ssh_config = (
+        f"Host {host_alias}\n"
+        f"    HostName {settings.ssh_host}\n"
+        f"    User {username}\n"
+        f"    Port 22\n"
+        f"    IdentityFile ~/.ssh/{filename}\n"
+        f"    IdentitiesOnly yes\n"
+        f"    ServerAliveInterval 60\n"
+        f"    ServerAliveCountMax 3\n"
+    )
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+    response.headers["Pragma"] = "no-cache"
+
+    row = conn.execute("SELECT * FROM ssh_keys WHERE id = ?", (key_id,)).fetchone()
+    return {
+        "key": _serialize_key(row),
+        "private_key": gen["private_key"],
+        "filename": filename,
+        "host_alias": host_alias,
+        "ssh_config": ssh_config,
+    }
 
 
 @router.patch("/{key_id}")

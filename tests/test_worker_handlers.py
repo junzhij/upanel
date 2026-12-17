@@ -201,3 +201,26 @@ def test_run_as_user_and_sbin_resolution():
             env={"PATH": "/usr/bin:/bin"},
         )
         assert proc.returncode == 0
+
+
+def test_real_ssh_keygen_generate_keypair(tmp_path):
+    import shutil
+
+    if not shutil.which("ssh-keygen"):
+        pytest.skip("ssh-keygen not installed")
+
+    cfg = WorkerConfig(
+        socket_path=str(tmp_path / "worker.sock"),
+        worker_token="test-token-0123456789abcdef",
+        chown_fn=lambda path, uid, gid: None,
+    )
+    res = handlers_ssh.generate_keypair(
+        cfg, key_type="ed25519", comment="alice@example.com", passphrase=""
+    )
+    assert "-----BEGIN OPENSSH PRIVATE KEY-----" in res["private_key"]
+    assert res["key_type"] == "ssh-ed25519"
+    assert res["public_key"].startswith("ssh-ed25519 ")
+    assert res["fingerprint"].startswith("SHA256:")
+
+    with pytest.raises(ValidationError):
+        handlers_ssh.generate_keypair(cfg, key_type="dsa")

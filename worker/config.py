@@ -3,12 +3,32 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 from dataclasses import dataclass, field
-from typing import Callable, Sequence
+from typing import Callable, Mapping, Sequence
 
+SYSTEM_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 CommandRunner = Callable[..., subprocess.CompletedProcess[str]]
 ChownFn = Callable[[str, int, int], None]
+
+
+def resolve_bin(name: str) -> str:
+    if os.path.sep in name:
+        return name
+    return shutil.which(name, path=SYSTEM_PATH) or name
+
+
+def run_as_user_argv(
+    username: str,
+    argv: Sequence[str],
+    env_vars: Mapping[str, str],
+) -> list[str]:
+    """Build a runuser invocation that preserves explicit env vars past PAM/runuser reset."""
+    runuser_bin = resolve_bin("runuser")
+    env_bin = resolve_bin("env")
+    pairs = [f"{k}={v}" for k, v in env_vars.items()]
+    return [runuser_bin, "-u", username, "--", env_bin, *pairs, *argv]
 
 
 def default_cmd_runner(
@@ -19,8 +39,16 @@ def default_cmd_runner(
     env: dict[str, str] | None = None,
     input_text: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
+    cmd = list(argv)
+    if cmd and os.path.sep not in cmd[0]:
+        search_path = (env or {}).get("PATH") or os.environ.get("PATH") or ""
+        found = shutil.which(cmd[0], path=search_path) or shutil.which(
+            cmd[0], path=SYSTEM_PATH
+        )
+        if found:
+            cmd[0] = found
     return subprocess.run(
-        list(argv),
+        cmd,
         shell=False,
         capture_output=True,
         text=True,

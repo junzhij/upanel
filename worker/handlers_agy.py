@@ -16,7 +16,7 @@ from shared.validators import (
     validate_json_object,
     validate_username,
 )
-from worker.config import WorkerConfig, atomic_write_text
+from worker.config import WorkerConfig, atomic_write_text, run_as_user_argv
 
 _TOKEN_REL_PATHS = (
     os.path.join(".gemini", "antigravity-cli", "antigravity-oauth-token-unified"),
@@ -73,9 +73,12 @@ def agy_status(cfg: WorkerConfig, username: Any) -> dict[str, Any]:
     version = ""
     if installed and not os.path.islink(bin_path):
         proc = cfg.cmd_runner(
-            ["runuser", "-u", uname, "--", bin_path, "--version"],
+            run_as_user_argv(
+                uname,
+                [bin_path, "--version"],
+                {"HOME": pw.pw_dir, "USER": uname, "PATH": "/usr/local/bin:/usr/bin:/bin"},
+            ),
             timeout=10.0,
-            env={"HOME": pw.pw_dir, "USER": uname, "PATH": "/usr/bin:/bin"},
         )
         if proc.returncode == 0:
             version = (proc.stdout or "").strip().splitlines()[0] if proc.stdout.strip() else ""
@@ -133,9 +136,12 @@ def agy_install(
         logs.append(f"Existing agy binary preserved at {dst}")
 
     p_inst = cfg.cmd_runner(
-        ["runuser", "-u", uname, "--", dst, "install", "--dir", bin_dir],
+        run_as_user_argv(
+            uname,
+            [dst, "install", "--dir", bin_dir],
+            {"HOME": pw.pw_dir, "USER": uname, "PATH": f"{bin_dir}:/usr/local/bin:/usr/bin:/bin"},
+        ),
         timeout=30.0,
-        env={"HOME": pw.pw_dir, "USER": uname, "PATH": f"{bin_dir}:/usr/bin:/bin"},
     )
     if p_inst.stdout.strip():
         logs.append(p_inst.stdout.strip())

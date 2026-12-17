@@ -177,3 +177,27 @@ def test_real_ssh_keygen_and_openssl_cert_validation(tmp_path):
 
         with pytest.raises(ValidationError, match="does not match"):
             handlers_nginx.write_cert(cfg, "example.com", c1.read_text(), k2.read_text())
+
+
+def test_run_as_user_and_sbin_resolution():
+    import os
+    from worker.config import default_cmd_runner, run_as_user_argv
+
+    argv = run_as_user_argv(
+        "alice",
+        ["systemctl", "--user", "is-active", "docker"],
+        {"XDG_RUNTIME_DIR": "/run/user/2000", "PATH": "/usr/bin:/bin"},
+    )
+    assert os.path.basename(argv[0]) == "runuser"
+    assert argv[1:4] == ["-u", "alice", "--"]
+    assert os.path.basename(argv[4]) == "env"
+    assert "XDG_RUNTIME_DIR=/run/user/2000" in argv
+    assert argv[-4:] == ["systemctl", "--user", "is-active", "docker"]
+
+    if os.path.isfile("/usr/sbin/runuser"):
+        assert argv[0] == "/usr/sbin/runuser"
+        proc = default_cmd_runner(
+            ["runuser", "--version"],
+            env={"PATH": "/usr/bin:/bin"},
+        )
+        assert proc.returncode == 0

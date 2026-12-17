@@ -8,7 +8,7 @@ import time
 from typing import Any
 
 from shared.validators import ValidationError, validate_docker_op, validate_username
-from worker.config import WorkerConfig, atomic_write_text
+from worker.config import WorkerConfig, atomic_write_text, run_as_user_argv
 
 _BASHRC_BEGIN = "# >>> upanel rootless docker >>>"
 _BASHRC_END = "# <<< upanel rootless docker <<<"
@@ -81,9 +81,8 @@ def docker_status(cfg: WorkerConfig, username: Any) -> dict[str, Any]:
     active_state = "inactive"
     if os.path.exists(f"/run/user/{pw.pw_uid}/bus"):
         proc = cfg.cmd_runner(
-            ["runuser", "-u", uname, "--", "systemctl", "--user", "is-active", "docker"],
+            run_as_user_argv(uname, ["systemctl", "--user", "is-active", "docker"], _user_env(pw)),
             timeout=10.0,
-            env=_user_env(pw),
         )
         active_state = (proc.stdout or "").strip() or "inactive"
     if not installed:
@@ -151,8 +150,7 @@ def docker_init(cfg: WorkerConfig, username: Any) -> dict[str, Any]:
     uenv = _user_env(pw)
     run_step(
         "dockerd-rootless-setuptool.sh install",
-        ["runuser", "-u", uname, "--", "dockerd-rootless-setuptool.sh", "install"],
-        env=uenv,
+        run_as_user_argv(uname, ["dockerd-rootless-setuptool.sh", "install"], uenv),
         timeout=180.0,
     )
     _upsert_bashrc(cfg, pw)
@@ -160,20 +158,17 @@ def docker_init(cfg: WorkerConfig, username: Any) -> dict[str, Any]:
 
     run_step(
         "systemctl --user daemon-reload",
-        ["runuser", "-u", uname, "--", "systemctl", "--user", "daemon-reload"],
-        env=uenv,
+        run_as_user_argv(uname, ["systemctl", "--user", "daemon-reload"], uenv),
         timeout=20.0,
     )
     run_step(
         "systemctl --user enable --now docker",
-        ["runuser", "-u", uname, "--", "systemctl", "--user", "restart", "docker"],
-        env=uenv,
+        run_as_user_argv(uname, ["systemctl", "--user", "restart", "docker"], uenv),
         timeout=60.0,
     )
     run_step(
         "docker version",
-        ["runuser", "-u", uname, "--", "docker", "version", "--format", "{{.Server.Version}}"],
-        env=uenv,
+        run_as_user_argv(uname, ["docker", "version", "--format", "{{.Server.Version}}"], uenv),
         timeout=20.0,
     )
     info = docker_status(cfg, uname)
@@ -186,9 +181,8 @@ def docker_control(cfg: WorkerConfig, username: Any, op: Any) -> dict[str, Any]:
     action = validate_docker_op(op)
     pw = pwd.getpwnam(uname)
     proc = cfg.cmd_runner(
-        ["runuser", "-u", uname, "--", "systemctl", "--user", action, "docker"],
+        run_as_user_argv(uname, ["systemctl", "--user", action, "docker"], _user_env(pw)),
         timeout=45.0,
-        env=_user_env(pw),
     )
     if proc.returncode != 0:
         err = (proc.stderr or proc.stdout or f"systemctl {action} failed").strip()

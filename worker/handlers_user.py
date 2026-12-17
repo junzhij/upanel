@@ -13,7 +13,7 @@ from shared.validators import (
     validate_home_dir,
     validate_username,
 )
-from worker.config import WorkerConfig
+from worker.config import WorkerConfig, run_as_user_argv
 from worker.handlers_ssh import read_user_authorized_keys, sync_authorized_keys
 
 
@@ -142,9 +142,8 @@ def suspend_user(cfg: WorkerConfig, username: Any) -> dict[str, Any]:
             "PATH": "/usr/local/bin:/usr/bin:/bin",
         }
         cfg.cmd_runner(
-            ["runuser", "-u", uname, "--", "systemctl", "--user", "stop", "docker"],
+            run_as_user_argv(uname, ["systemctl", "--user", "stop", "docker"], env),
             timeout=20.0,
-            env=env,
         )
     cfg.cmd_runner(["loginctl", "disable-linger", uname], timeout=15.0)
     cfg.cmd_runner(["pkill", "-TERM", "-u", uname], timeout=10.0)

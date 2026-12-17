@@ -35,6 +35,11 @@ ALLOWED_ACTIONS = frozenset(
         "agy.install",
         "agy.read_settings",
         "agy.write_settings",
+        "agy.login_start",
+        "agy.login_complete",
+        "agy.login_cancel",
+        "agy.logout",
+        "agy.remote_control",
     }
 )
 

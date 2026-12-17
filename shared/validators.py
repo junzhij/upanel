@@ -355,6 +355,21 @@ def validate_ssh_host_alias(alias: Any) -> str:
     return cleaned
 
 
+def validate_instance_name(name: Any) -> str:
+    if name is None:
+        return ""
+    if not isinstance(name, str):
+        raise ValidationError("Instance name must be a string")
+    cleaned = name.strip()
+    if not cleaned:
+        return ""
+    if not SSH_HOST_ALIAS_RE.fullmatch(cleaned) or cleaned in (".", ".."):
+        raise ValidationError(
+            "Instance name must be 1-64 characters using only letters, digits, '.', '_' or '-'"
+        )
+    return cleaned
+
+
 def is_subdomain_or_equal(candidate: str, base: str) -> bool:
     c = candidate.lower().rstrip(".")
     b = base.lower().rstrip(".")

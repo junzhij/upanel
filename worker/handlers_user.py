@@ -142,7 +142,11 @@ def suspend_user(cfg: WorkerConfig, username: Any) -> dict[str, Any]:
             "PATH": "/usr/local/bin:/usr/bin:/bin",
         }
         cfg.cmd_runner(
-            run_as_user_argv(uname, ["systemctl", "--user", "stop", "docker"], env),
+            run_as_user_argv(
+                uname,
+                ["systemctl", "--user", "stop", "docker", "antigravity-cli-daemon"],
+                env,
+            ),
             timeout=20.0,
         )
     cfg.cmd_runner(["loginctl", "disable-linger", uname], timeout=15.0)

@@ -100,7 +100,43 @@ class MockWorker:
             return {"username": p["username"], "status": "stopped" if p["op"] == "stop" else "ready"}
         if action == "agy.status":
             inst = p["username"] in self.agy_installed
-            return {"username": p["username"], "status": "ready" if inst else "not_installed", "installed": inst, "version": "1.5.31" if inst else "", "logged_in": False}
+            logged = p["username"] in getattr(self, "agy_logged_in", set())
+            rc_on = p["username"] in getattr(self, "agy_rc_active", set())
+            return {
+                "username": p["username"],
+                "status": "ready" if inst else "not_installed",
+                "installed": inst,
+                "version": "1.5.31" if inst else "",
+                "logged_in": logged,
+                "account_info": f"Signed in as {p['username']}@example.com" if logged else "",
+                "remote_control": {
+                    "status": "active" if rc_on else "inactive",
+                    "active": rc_on,
+                    "instance_name": f"{p['username']}-box" if rc_on else "",
+                    "url": "https://antigravity.google.com",
+                },
+            }
+        if action == "agy.login_start":
+            return {"session_id": "sess-123", "auth_url": "https://accounts.google.com/o/oauth2/auth?state=abc", "expires_in": 600}
+        if action == "agy.login_complete":
+            self.agy_logged_in = getattr(self, "agy_logged_in", set())
+            self.agy_logged_in.add(p["username"])
+            return {"ok": True, "message": "Signed in", "status": self.call("agy.status", {"username": p["username"]})}
+        if action == "agy.login_cancel":
+            return {"cancelled": True}
+        if action == "agy.logout":
+            getattr(self, "agy_logged_in", set()).discard(p["username"])
+            return self.call("agy.status", {"username": p["username"]})
+        if action == "agy.remote_control":
+            from web.app.worker_client import WorkerError
+            if p["op"] == "start":
+                if p["username"] not in getattr(self, "agy_logged_in", set()):
+                    raise WorkerError("not logged in")
+                self.agy_rc_active = getattr(self, "agy_rc_active", set())
+                self.agy_rc_active.add(p["username"])
+            else:
+                getattr(self, "agy_rc_active", set()).discard(p["username"])
+            return self.call("agy.status", {"username": p["username"]})
         if action == "agy.install":
             self.agy_installed.add(p["username"])
             return {"username": p["username"], "status": "ready", "log": "Installed"}
@@ -413,3 +449,41 @@ def test_ssh_keygen_endpoint_never_persists_private_key(env):
     raw_db = open(settings.db_path, "rb").read()
     assert b"MOCK-PRIVATE-KEY-SECRET" not in raw_db
     assert b"super-secret-passphrase" not in raw_db
+
+
+def test_agy_login_and_remote_control_flow(env):
+    app, worker, settings = env
+    worker.agy_installed.add("opsadmin")
+    admin, ah = _login(app, "opsadmin", "AdminPass123!")
+
+    # Cannot start remote control before login
+    assert admin.post("/api/users/me/agy/remote-control/start", headers=ah).status_code == 400
+
+    # Start OAuth login
+    st = admin.post("/api/users/me/agy/login/start", headers=ah)
+    assert st.status_code == 200, st.text
+    assert "no-store" in st.headers.get("cache-control", "")
+    assert st.json()["auth_url"].startswith("https://accounts.google.com/")
+
+    # Complete login (code must never be stored in SQLite)
+    comp = admin.post(
+        "/api/users/me/agy/login/complete",
+        headers=ah,
+        json={"session_id": "sess-123", "code": "4/0A-super-secret-oauth-code"},
+    )
+    assert comp.status_code == 200, comp.text
+    assert comp.json()["status"]["logged_in"] is True
+    assert b"4/0A-super-secret-oauth-code" not in open(settings.db_path, "rb").read()
+
+    # Start and stop remote control
+    rc_on = admin.post(
+        "/api/users/me/agy/remote-control/start",
+        headers=ah,
+        json={"name": "opsadmin-box"},
+    )
+    assert rc_on.status_code == 200, rc_on.text
+    assert rc_on.json()["remote_control"]["active"] is True
+
+    rc_off = admin.post("/api/users/me/agy/remote-control/stop", headers=ah)
+    assert rc_off.status_code == 200
+    assert rc_off.json()["remote_control"]["active"] is False

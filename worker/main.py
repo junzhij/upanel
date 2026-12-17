@@ -155,6 +155,28 @@ def dispatch_request(cfg: WorkerConfig, req: dict[str, Any]) -> dict[str, Any]:
             result = handlers_agy.agy_write_settings(
                 cfg, params.get("username"), params.get("content_json")
             )
+        elif action == "agy.login_start":
+            result = handlers_agy.agy_login_start(cfg, params.get("username"))
+        elif action == "agy.login_complete":
+            result = handlers_agy.agy_login_complete(
+                cfg,
+                params.get("username"),
+                params.get("session_id"),
+                params.get("code"),
+            )
+        elif action == "agy.login_cancel":
+            result = handlers_agy.agy_login_cancel(
+                params.get("username"), params.get("session_id")
+            )
+        elif action == "agy.logout":
+            result = handlers_agy.agy_logout(cfg, params.get("username"))
+        elif action == "agy.remote_control":
+            result = handlers_agy.agy_remote_control(
+                cfg,
+                params.get("username"),
+                params.get("op"),
+                params.get("name", ""),
+            )
         else:
             return {"id": req_id, "ok": False, "result": None, "error": "Unknown action"}
         return {"id": req_id, "ok": True, "result": result, "error": None}

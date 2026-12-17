@@ -8,6 +8,7 @@ const state = {
   impersonate: null, // username or null
   targetProfile: null,
   activeJobPoller: null,
+  modalOnClose: null,
 };
 
 const appEl = document.getElementById("app");
@@ -317,7 +318,8 @@ function openGeneratedKeyResultModal(res, username) {
   );
 }
 
-function openModal(title, bodyHtml, { onMount, backdropClose = true } = {}) {
+function openModal(title, bodyHtml, { onMount, onClose = null, backdropClose = true } = {}) {
+  state.modalOnClose = null;
   modalRoot.innerHTML = `
     <div class="modal-card">
       <div class="row-between" style="margin-bottom:10px">
@@ -328,6 +330,7 @@ function openModal(title, bodyHtml, { onMount, backdropClose = true } = {}) {
     </div>
   `;
   modalRoot.classList.remove("hidden");
+  state.modalOnClose = onClose;
   document.getElementById("modal-close-x").onclick = closeModal;
   modalRoot.onclick = (e) => {
     if (backdropClose && e.target === modalRoot) closeModal();
@@ -340,8 +343,11 @@ function closeModal() {
     clearInterval(state.activeJobPoller);
     state.activeJobPoller = null;
   }
+  const cb = state.modalOnClose;
+  state.modalOnClose = null;
   modalRoot.classList.add("hidden");
   modalRoot.innerHTML = "";
+  if (cb) cb();
 }
 
 function openJobModal(jobId, title, onDone) {
@@ -1205,6 +1211,9 @@ async function viewAgy(main) {
     api(`/api/users/${targetSlug()}/agy`),
     api(`/api/users/${targetSlug()}/agy/settings`),
   ]);
+  const rc = info.remote_control || { status: "inactive", active: false, instance_name: "", url: "https://antigravity.google.com" };
+  const uname = state.targetProfile.username;
+
   main.innerHTML = `
     <div class="page-head">
       <h2>agy-cli 托管</h2>
@@ -1213,15 +1222,63 @@ async function viewAgy(main) {
     <div class="card">
       <div class="grid-3" style="margin-bottom:14px">
         <div class="stat-card"><div class="stat-label">安装版本</div><div class="stat-value mono">${esc(info.version || "未安装")}</div></div>
-        <div class="stat-card"><div class="stat-label">登录状态</div><div class="stat-value">${info.logged_in ? statusBadge("active").replace("正常", "已登录") : statusBadge("none").replace("无证书", "未登录")}</div></div>
-        <div class="stat-card"><div class="stat-label">独立路径</div><div class="stat-value mono small">${esc(info.binary_path || "~/.local/bin/agy")}</div></div>
+        <div class="stat-card">
+          <div class="stat-label">认证状态 (Auth)</div>
+          <div class="stat-value">${info.logged_in ? '<span class="badge badge-success">已登录</span>' : '<span class="badge">未登录</span>'}</div>
+          ${info.account_info ? `<div class="small muted truncate" style="margin-top:4px" title="${esc(info.account_info)}">${esc(info.account_info)}</div>` : ""}
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">远程控制 (Remote Control)</div>
+          <div class="stat-value">${rc.active ? '<span class="badge badge-success">运行中</span>' : '<span class="badge">未开启</span>'}</div>
+          ${rc.instance_name ? `<div class="small muted mono truncate" style="margin-top:4px" title="${esc(rc.instance_name)}">${esc(rc.instance_name)}</div>` : ""}
+        </div>
       </div>
       <div class="row">
-        <button class="btn btn-primary" id="agy-install">${info.installed ? "安装/修复 PATH" : "安装独立副本 (~331 MB)"}</button>
+        <button class="btn ${info.installed ? "" : "btn-primary"}" id="agy-install">${info.installed ? "修复 PATH" : "安装独立副本 (~331 MB)"}</button>
         ${info.installed ? `<button class="btn" id="agy-reinstall">覆盖重装</button>` : ""}
-        <span class="muted small">每用户独立副本，可自行运行 <span class="mono">agy update</span> 与 <span class="mono">agy login</span>（面板绝不读取 OAuth Token）。</span>
+        ${
+          info.installed
+            ? `<button class="btn ${info.logged_in ? "" : "btn-primary"}" id="agy-login">${info.logged_in ? "重新认证 (Auth)" : "发起登录认证 (Auth)"}</button>`
+            : ""
+        }
+        ${info.installed && info.logged_in ? `<button class="btn btn-danger" id="agy-logout">退出登录</button>` : ""}
       </div>
+      <p class="muted small" style="margin:10px 0 0">
+        路径：<span class="mono">${esc(info.binary_path || "~/.local/bin/agy")}</span> · 每用户独立副本，可自行 <span class="mono">agy update</span>（面板绝不读取 OAuth Token 文件）。
+      </p>
     </div>
+
+    ${
+      info.installed
+        ? `
+    <div class="card">
+      <div class="row-between" style="margin-bottom:10px">
+        <h3 style="margin:0">远程控制 (Remote Control)</h3>
+        ${rc.active ? '<span class="badge badge-success">antigravity-cli-daemon 运行中</span>' : '<span class="badge">未运行</span>'}
+      </div>
+      ${
+        !info.logged_in
+          ? `<p class="muted small" style="margin:0">请先点击上方 <strong>发起登录认证 (Auth)</strong> 完成 Google 授权，认证完成后即可一键开启远程控制。</p>`
+          : `
+        <div class="row" style="align-items:flex-end">
+          <div class="field" style="flex:1;min-width:220px;margin-bottom:0">
+            <label for="agy-rc-name">实例名称（可选，留空保持默认）</label>
+            <input id="agy-rc-name" type="text" value="${esc(rc.instance_name || "")}" placeholder="${esc(uname)}-server" pattern="[A-Za-z0-9._-]{0,64}" ${rc.active ? "disabled" : ""} />
+          </div>
+          ${
+            rc.active
+              ? `<a class="btn btn-primary" href="${esc(rc.url || "https://antigravity.google.com")}" target="_blank" rel="noopener noreferrer">打开远程控制台 ↗</a>
+                 <button class="btn btn-danger" id="agy-rc-stop">停止远程控制</button>`
+              : `<button class="btn btn-primary" id="agy-rc-start">一键开启远程控制</button>`
+          }
+        </div>
+        ${rc.raw ? `<div class="code-box small" style="margin-top:10px">${esc(rc.raw)}</div>` : ""}
+      `
+      }
+    </div>`
+        : ""
+    }
+
     <div class="card">
       <div class="row-between" style="margin-bottom:10px">
         <h3 style="margin:0">settings.json</h3>
@@ -1248,8 +1305,165 @@ async function viewAgy(main) {
     }
   };
   document.getElementById("agy-install").onclick = () => triggerInstall(false);
-  const re = document.getElementById("agy-reinstall");
-  if (re) re.onclick = () => triggerInstall(true);
+  const reBtn = document.getElementById("agy-reinstall");
+  if (reBtn) reBtn.onclick = () => triggerInstall(true);
+
+  const startRemoteControl = async (name = "") => {
+    const startBtn = document.getElementById("agy-rc-start");
+    if (startBtn) {
+      startBtn.disabled = true;
+      startBtn.textContent = "正在开启…";
+    }
+    try {
+      await api(`/api/users/${targetSlug()}/agy/remote-control/start`, {
+        method: "POST",
+        body: { name: name.trim() },
+      });
+      toast("远程控制已开启");
+      await viewAgy(main);
+    } catch (err) {
+      toast(err.message, "err");
+      if (startBtn) {
+        startBtn.disabled = false;
+        startBtn.textContent = "一键开启远程控制";
+      }
+    }
+  };
+
+  const rcStartBtn = document.getElementById("agy-rc-start");
+  if (rcStartBtn) {
+    rcStartBtn.onclick = () => startRemoteControl(document.getElementById("agy-rc-name")?.value || "");
+  }
+  const rcStopBtn = document.getElementById("agy-rc-stop");
+  if (rcStopBtn) {
+    rcStopBtn.onclick = async () => {
+      rcStopBtn.disabled = true;
+      try {
+        await api(`/api/users/${targetSlug()}/agy/remote-control/stop`, { method: "POST" });
+        toast("远程控制已停止");
+        await viewAgy(main);
+      } catch (err) {
+        toast(err.message, "err");
+        rcStopBtn.disabled = false;
+      }
+    };
+  }
+
+  const loginBtn = document.getElementById("agy-login");
+  if (loginBtn) {
+    loginBtn.onclick = async () => {
+      loginBtn.disabled = true;
+      const origText = loginBtn.textContent;
+      loginBtn.textContent = "正在获取授权链接…";
+      let session;
+      try {
+        session = await api(`/api/users/${targetSlug()}/agy/login/start`, { method: "POST" });
+      } catch (err) {
+        toast(err.message, "err");
+        loginBtn.disabled = false;
+        loginBtn.textContent = origText;
+        return;
+      }
+      loginBtn.disabled = false;
+      loginBtn.textContent = origText;
+
+      let completed = false;
+      const sid = session.session_id;
+      const slug = targetSlug();
+      openModal(
+        "agy-cli 登录认证 (Google OAuth)",
+        `
+          <form id="agy-auth-form">
+            <p class="small muted" style="margin-top:0">
+              <strong>步骤 1：</strong>点击下方按钮在浏览器打开 Google 授权页并完成登录（会话 10 分钟内有效）。
+            </p>
+            <div class="row" style="margin-bottom:10px">
+              <a class="btn btn-primary" href="${esc(session.auth_url)}" target="_blank" rel="noopener noreferrer">打开授权页面 ↗</a>
+              <button type="button" class="btn" id="al-copy-url">复制授权链接</button>
+            </div>
+            <div class="code-box small" style="margin-bottom:14px;max-height:90px">${esc(session.auth_url)}</div>
+            <p class="small muted" style="margin-top:0">
+              <strong>步骤 2：</strong>授权成功后，将页面显示的 <strong>授权码</strong> 或 <strong>完整回调 URL</strong> 粘贴到下方：
+            </p>
+            <div class="field">
+              <label for="al-code">授权码 / 回调 URL</label>
+              <input id="al-code" type="text" required autocomplete="off" placeholder="4/0A... 或 https://antigravity.google/oauth-callback?code=..." />
+            </div>
+            <div class="field">
+              <label class="inline-check"><input type="checkbox" id="al-auto-rc" checked /> 认证完成后立即一键开启远程控制</label>
+            </div>
+            <div id="al-err" class="small" style="color:var(--danger);margin-bottom:10px"></div>
+            <div class="row" style="justify-content:flex-end">
+              <button type="button" class="btn" id="al-cancel">取消</button>
+              <button type="submit" class="btn btn-primary" id="al-submit">提交完成认证</button>
+            </div>
+          </form>
+        `,
+        {
+          backdropClose: false,
+          onClose: () => {
+            if (!completed) {
+              api(`/api/users/${slug}/agy/login/cancel`, {
+                method: "POST",
+                body: { session_id: sid },
+              }).catch(() => {});
+            }
+          },
+          onMount: () => {
+            document.getElementById("al-copy-url").onclick = () => copyText(session.auth_url);
+            document.getElementById("al-cancel").onclick = closeModal;
+            document.getElementById("agy-auth-form").onsubmit = async (e) => {
+              e.preventDefault();
+              const errEl = document.getElementById("al-err");
+              const subBtn = document.getElementById("al-submit");
+              const autoRc = document.getElementById("al-auto-rc").checked;
+              errEl.textContent = "";
+              subBtn.disabled = true;
+              subBtn.textContent = "正在验证授权…";
+              try {
+                const res = await api(`/api/users/${slug}/agy/login/complete`, {
+                  method: "POST",
+                  body: {
+                    session_id: sid,
+                    code: document.getElementById("al-code").value.trim(),
+                  },
+                });
+                completed = true;
+                closeModal();
+                toast("agy-cli 登录认证成功");
+                if (autoRc && !res.status?.remote_control?.active) {
+                  await viewAgy(main);
+                  await startRemoteControl(res.status?.remote_control?.instance_name || "");
+                } else {
+                  await viewAgy(main);
+                }
+              } catch (err) {
+                errEl.textContent = `${err.message}（若授权码有误或超时，请关闭弹窗后重新发起认证）`;
+                subBtn.disabled = false;
+                subBtn.textContent = "提交完成认证";
+              }
+            };
+          },
+        }
+      );
+    };
+  }
+
+  const logoutBtn = document.getElementById("agy-logout");
+  if (logoutBtn) {
+    logoutBtn.onclick = async () => {
+      if (!confirm("确认退出该用户的 agy-cli 登录并清除本地凭据？")) return;
+      logoutBtn.disabled = true;
+      try {
+        await api(`/api/users/${targetSlug()}/agy/logout`, { method: "POST" });
+        toast("已退出 agy-cli 登录");
+        await viewAgy(main);
+      } catch (err) {
+        toast(err.message, "err");
+        logoutBtn.disabled = false;
+      }
+    };
+  }
 
   const editor = document.getElementById("agy-editor");
   document.getElementById("agy-fmt").onclick = () => {

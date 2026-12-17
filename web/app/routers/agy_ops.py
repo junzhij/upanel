@@ -7,10 +7,14 @@ import json
 import sqlite3
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 
-from shared.validators import ValidationError, validate_json_object
+from shared.validators import (
+    ValidationError,
+    validate_instance_name,
+    validate_json_object,
+)
 from web.app.config import Settings
 from web.app.db import get_app_setting, record_audit, utc_now
 from web.app.deps import (
@@ -40,6 +44,19 @@ class ApplyTemplateRequest(BaseModel):
     mode: str = "merge"  # "merge" | "replace"
 
 
+class LoginCompleteRequest(BaseModel):
+    session_id: str
+    code: str
+
+
+class LoginCancelRequest(BaseModel):
+    session_id: str | None = None
+
+
+class RemoteControlRequest(BaseModel):
+    name: str = ""
+
+
 def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
     out = dict(base)
     for k, v in override.items():
@@ -57,7 +74,7 @@ def get_agy_status(
     worker: WorkerClient = Depends(get_worker),
 ) -> dict[str, Any]:
     try:
-        info = worker.call("agy.status", {"username": str(user["username"])}, timeout=20.0)
+        info = worker.call("agy.status", {"username": str(user["username"])}, timeout=30.0)
     except WorkerError as exc:
         return {
             "username": user["username"],
@@ -251,6 +268,160 @@ def apply_template(
         action="agy.apply_template",
         target=str(user["username"]),
         detail={"mode": payload.mode},
+        ip_address=get_client_ip(request),
+    )
+    conn.commit()
+    return res
+
+
+@router.post("/login/start")
+async def agy_login_start(
+    request: Request,
+    response: Response,
+    auth: AuthContext = Depends(get_current_auth),
+    user: sqlite3.Row = Depends(resolve_target_user),
+    conn: sqlite3.Connection = Depends(get_db),
+    worker: WorkerClient = Depends(get_worker),
+) -> dict[str, Any]:
+    try:
+        res = await worker.acall(
+            "agy.login_start", {"username": str(user["username"])}, timeout=25.0
+        )
+    except WorkerError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    record_audit(
+        conn,
+        actor_user_id=int(auth.user["id"]),
+        actor_username=str(auth.user["username"]),
+        action="agy.login_start",
+        target=str(user["username"]),
+        ip_address=get_client_ip(request),
+    )
+    conn.commit()
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+    return res
+
+
+@router.post("/login/complete")
+async def agy_login_complete(
+    payload: LoginCompleteRequest,
+    request: Request,
+    response: Response,
+    auth: AuthContext = Depends(get_current_auth),
+    user: sqlite3.Row = Depends(resolve_target_user),
+    conn: sqlite3.Connection = Depends(get_db),
+    worker: WorkerClient = Depends(get_worker),
+) -> dict[str, Any]:
+    if not payload.code or not payload.code.strip():
+        raise HTTPException(status_code=400, detail="Authorization code is required")
+    try:
+        res = await worker.acall(
+            "agy.login_complete",
+            {
+                "username": str(user["username"]),
+                "session_id": payload.session_id.strip(),
+                "code": payload.code.strip(),
+            },
+            timeout=45.0,
+        )
+    except WorkerError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    record_audit(
+        conn,
+        actor_user_id=int(auth.user["id"]),
+        actor_username=str(auth.user["username"]),
+        action="agy.login_complete",
+        target=str(user["username"]),
+        ip_address=get_client_ip(request),
+    )
+    conn.commit()
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+    return res
+
+
+@router.post("/login/cancel")
+def agy_login_cancel(
+    payload: LoginCancelRequest | None = None,
+    user: sqlite3.Row = Depends(resolve_target_user),
+    worker: WorkerClient = Depends(get_worker),
+) -> dict[str, Any]:
+    sid = payload.session_id if payload else None
+    try:
+        return worker.call(
+            "agy.login_cancel",
+            {"username": str(user["username"]), "session_id": sid},
+            timeout=10.0,
+        )
+    except WorkerError:
+        return {"cancelled": True}
+
+
+@router.post("/logout")
+async def agy_logout(
+    request: Request,
+    auth: AuthContext = Depends(get_current_auth),
+    user: sqlite3.Row = Depends(resolve_target_user),
+    conn: sqlite3.Connection = Depends(get_db),
+    worker: WorkerClient = Depends(get_worker),
+) -> dict[str, Any]:
+    try:
+        res = await worker.acall(
+            "agy.logout", {"username": str(user["username"])}, timeout=30.0
+        )
+    except WorkerError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    record_audit(
+        conn,
+        actor_user_id=int(auth.user["id"]),
+        actor_username=str(auth.user["username"]),
+        action="agy.logout",
+        target=str(user["username"]),
+        ip_address=get_client_ip(request),
+    )
+    conn.commit()
+    return res
+
+
+@router.post("/remote-control/{op}")
+async def agy_remote_control(
+    op: str,
+    request: Request,
+    payload: RemoteControlRequest | None = None,
+    auth: AuthContext = Depends(get_current_auth),
+    user: sqlite3.Row = Depends(resolve_target_user),
+    conn: sqlite3.Connection = Depends(get_db),
+    worker: WorkerClient = Depends(get_worker),
+) -> dict[str, Any]:
+    if op not in ("start", "stop"):
+        raise HTTPException(status_code=400, detail="op must be 'start' or 'stop'")
+    if user["status"] == "suspended" and op == "start":
+        raise HTTPException(
+            status_code=400, detail="Cannot start remote control for suspended user"
+        )
+    try:
+        name = validate_instance_name(payload.name if payload else "")
+    except ValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    try:
+        res = await worker.acall(
+            "agy.remote_control",
+            {"username": str(user["username"]), "op": op, "name": name},
+            timeout=90.0,
+        )
+    except WorkerError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    record_audit(
+        conn,
+        actor_user_id=int(auth.user["id"]),
+        actor_username=str(auth.user["username"]),
+        action=f"agy.remote_control.{op}",
+        target=str(user["username"]),
+        detail={"instance_name": name} if name else {},
         ip_address=get_client_ip(request),
     )
     conn.commit()

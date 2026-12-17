@@ -224,3 +224,21 @@ def test_real_ssh_keygen_generate_keypair(tmp_path):
 
     with pytest.raises(ValidationError):
         handlers_ssh.generate_keypair(cfg, key_type="dsa")
+
+
+def test_parse_remote_control_status():
+    from worker.handlers_agy import parse_remote_control_status
+
+    sample = (
+        "\x1b[32mDaemon status: active\x1b[0m\n"
+        "Instance name: dev-box-1 (find it at https://antigravity.google.com)\n"
+    )
+    parsed = parse_remote_control_status(sample, 0)
+    assert parsed["status"] == "active"
+    assert parsed["active"] is True
+    assert parsed["instance_name"] == "dev-box-1"
+    assert parsed["url"] == "https://antigravity.google.com"
+
+    inactive = parse_remote_control_status("Daemon status: inactive\n", 1)
+    assert inactive["active"] is False
+    assert inactive["status"] == "inactive"

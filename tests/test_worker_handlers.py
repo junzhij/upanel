@@ -239,6 +239,10 @@ def test_parse_remote_control_status():
     assert parsed["instance_name"] == "dev-box-1"
     assert parsed["url"] == "https://antigravity.google.com"
 
-    inactive = parse_remote_control_status("Daemon status: inactive\n", 1)
+    inactive = parse_remote_control_status(
+        "Daemon status: inactive\nInstance name: not assigned yet; the daemon generates one on its first start.\n",
+        0,
+    )
     assert inactive["active"] is False
     assert inactive["status"] == "inactive"
+    assert inactive["instance_name"] == ""

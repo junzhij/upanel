@@ -94,6 +94,9 @@ def _user_env(pw: pwd.struct_passwd, *, include_systemd: bool = False) -> dict[s
         "LOGNAME": pw.pw_name,
         "PATH": f"{bin_dir}:/usr/local/bin:/usr/bin:/bin",
         "TERM": "xterm-256color",
+        # Signal headless remote session so agy uses its file-backed token store
+        # consistently with SSH logins instead of querying org.freedesktop.secrets.
+        "SSH_CONNECTION": "127.0.0.1 1 127.0.0.1 22",
     }
     if include_systemd:
         runtime_dir = f"/run/user/{pw.pw_uid}"
@@ -110,7 +113,11 @@ def parse_remote_control_status(raw: str, returncode: int) -> dict[str, Any]:
         status = m_st.group(1).lower()
     elif returncode != 0 and not clean:
         status = "unknown"
-    m_name = re.search(r"Instance name:\s*([^\s(]+)", clean, re.IGNORECASE)
+    m_name = re.search(
+        r"Instance name:\s*([A-Za-z0-9._-]+)\s*(?:\(|$)",
+        clean,
+        re.IGNORECASE | re.MULTILINE,
+    )
     instance_name = m_name.group(1).strip() if m_name else ""
     m_url = _URL_RE.search(clean)
     url = m_url.group(0).rstrip(").,]") if m_url else "https://antigravity.google.com"
@@ -565,6 +572,23 @@ def agy_remote_control(
         deadline = time.monotonic() + 10.0
         while not os.path.exists(bus_path) and time.monotonic() < deadline:
             time.sleep(0.25)
+
+        dropin_dir = _safe_subdir_chain(
+            cfg,
+            pw.pw_dir,
+            (".config", "systemd", "user", "antigravity-cli-daemon.service.d"),
+            pw.pw_uid,
+            pw.pw_gid,
+            0o755,
+        )
+        atomic_write_text(
+            os.path.join(dropin_dir, "upanel-headless.conf"),
+            '[Service]\nEnvironment="SSH_CONNECTION=127.0.0.1 1 127.0.0.1 22"\n',
+            mode=0o644,
+            uid=pw.pw_uid,
+            gid=pw.pw_gid,
+            chown_fn=cfg.chown_fn,
+        )
 
         rc_cmd = [bin_path, "remote-control", "start"]
         if instance_name:

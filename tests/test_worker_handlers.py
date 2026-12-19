@@ -5,7 +5,14 @@ import pytest
 
 from shared.validators import ValidationError
 from worker.config import WorkerConfig
-from worker import handlers_agy, handlers_docker, handlers_nginx, handlers_ssh, handlers_user
+from worker import (
+    handlers_agy,
+    handlers_docker,
+    handlers_metrics,
+    handlers_nginx,
+    handlers_ssh,
+    handlers_user,
+)
 
 
 def _make_cfg(tmp_path, runner=None):
@@ -589,3 +596,27 @@ def test_agy_version_catalog_pull_switch_and_lock(tmp_path, monkeypatch):
     handlers_agy.agy_versions_set_default(cfg, "1.5.31")
     after_rm = handlers_agy.agy_versions_remove(cfg, "1.5.32")
     assert [v["version"] for v in after_rm["versions"]] == ["1.5.31"]
+
+
+def test_host_telemetry_sampler_and_portal_grafana_sso_conf(tmp_path):
+    cfg = _make_cfg(tmp_path)
+    cfg.grafana_upstream = ""  # exercise built-in /proc ring sampler directly
+
+    snap = handlers_metrics.get_metrics_snapshot(cfg, window="5m", max_points=60)
+    assert snap["source"] == "proc_ring"
+    assert snap["host"]["cpu_cores"] >= 1
+    mem = snap["current"]["memory"]
+    assert mem["total"] > 0
+    assert mem["used"] + mem["reclaimable"] + mem["unused"] == mem["total"]
+    assert len(snap["series"]["ts"]) >= 1
+    assert all(0.0 <= v <= 100.0 for v in snap["series"]["cpu_total"])
+
+    portal_conf = handlers_nginx.render_portal_conf(
+        "portal.example.com",
+        upstream="127.0.0.1:18000",
+        grafana_upstream="127.0.0.1:18300",
+    )
+    assert "location ^~ /grafana/" in portal_conf
+    assert "auth_request /_upanel_auth_verify;" in portal_conf
+    assert "proxy_set_header X-WEBAUTH-USER $upanel_auth_user;" in portal_conf
+    assert "proxy_pass http://127.0.0.1:18300;" in portal_conf

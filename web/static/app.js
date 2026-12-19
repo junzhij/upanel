@@ -4,7 +4,10 @@ const state = {
   portalFqdn: "",
   sshHost: "",
   baseDomain: "",
-  section: "overview", // overview | ssh | routes | docker | agy | admin-users | admin-domains | admin-settings
+  section: "overview", // overview | telemetry | ssh | routes | docker | agy | admin-users | admin-domains | admin-settings
+  telemetryWindow: "15m",
+  telemetryLive: true,
+  telemetryTimer: null,
   dockerTab: "containers", // containers | images | networks
   dockerQuery: "",
   impersonate: null,
@@ -19,7 +22,8 @@ const modalRoot = document.getElementById("modal-root");
 const toastRoot = document.getElementById("toast-root");
 
 const ICONS = {
-  overview: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>`,
+  overview: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.8"/><rect x="14" y="3" width="7" height="5" rx="1.8"/><rect x="14" y="12" width="7" height="9" rx="1.8"/><rect x="3" y="16" width="7" height="5" rx="1.8"/></svg>`,
+  telemetry: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m7 15 4-4 3 3 6-7"/></svg>`,
   ssh: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="4.5"/></svg>`,
   routes: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8"/><path d="M3.6 15h16.8"/><path d="M12 3a14.5 14.5 0 0 0 0 18"/><path d="M12 3a14.5 14.5 0 0 1 0 18"/></svg>`,
   docker: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.3 7 12 12 20.7 7"/><line x1="12" y1="22" x2="12" y2="12"/></svg>`,
@@ -27,6 +31,10 @@ const ICONS = {
   "admin-users": `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>`,
   "admin-domains": `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>`,
   "admin-settings": `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>`,
+  refresh: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>`,
+  theme: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>`,
+  lock: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>`,
+  logout: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>`,
 };
 
 function esc(val) {
@@ -41,13 +49,35 @@ function esc(val) {
 function fmtBytes(n) {
   if (typeof n !== "number" || Number.isNaN(n)) return "-";
   const units = ["B", "KiB", "MiB", "GiB", "TiB"];
-  let v = n;
+  let v = Math.max(0, n);
   let i = 0;
   while (v >= 1024 && i < units.length - 1) {
     v /= 1024;
     i += 1;
   }
   return `${v.toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
+}
+
+function fmtRate(bps) {
+  if (typeof bps !== "number" || Number.isNaN(bps)) return "0 B/s";
+  const units = ["B/s", "KB/s", "MB/s", "GB/s"];
+  let v = Math.max(0, bps);
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i += 1;
+  }
+  return `${v.toFixed(i === 0 ? 0 : v >= 100 ? 0 : 1)} ${units[i]}`;
+}
+
+function fmtDuration(sec) {
+  const s = Math.max(0, Math.floor(Number(sec) || 0));
+  const days = Math.floor(s / 86400);
+  const hours = Math.floor((s % 86400) / 3600);
+  const mins = Math.floor((s % 3600) / 60);
+  if (days > 0) return `${days}天 ${hours}小时`;
+  if (hours > 0) return `${hours}小时 ${mins}分`;
+  return `${mins}分钟`;
 }
 
 function fmtTime(iso) {
@@ -575,6 +605,13 @@ function openGeneratedKeyResultModal(res, username) {
 }
 
 /* Theme & Routing */
+function stopTelemetryPoller() {
+  if (state.telemetryTimer) {
+    clearInterval(state.telemetryTimer);
+    state.telemetryTimer = null;
+  }
+}
+
 function toggleTheme() {
   const cur = document.documentElement.getAttribute("data-theme");
   const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
@@ -582,6 +619,7 @@ function toggleTheme() {
   const next = isDark ? "light" : "dark";
   document.documentElement.setAttribute("data-theme", next);
   localStorage.setItem("upanel_theme", next);
+  window.dispatchEvent(new CustomEvent("upanel-theme-change"));
 }
 
 function parseHash() {
@@ -735,12 +773,14 @@ function applySession(data) {
 }
 
 async function renderShell() {
+  stopTelemetryPoller();
   if (!state.me) {
     renderLogin();
     return;
   }
   const userNav = [
     ["overview", "概览"],
+    ["telemetry", "机器看板"],
     ["ssh", "SSH 密钥"],
     ["routes", "反向代理"],
     ["docker", "Docker 容器"],
@@ -752,6 +792,9 @@ async function renderShell() {
     ["admin-settings", "系统与审计"],
   ];
 
+  const activeUser = state.targetProfile || state.me;
+  const portRangeText = activeUser.port_start ? `${activeUser.port_start}–${activeUser.port_end}` : "未分配";
+
   const banner = state.impersonate
     ? `
       <div class="impersonate-banner">
@@ -761,53 +804,105 @@ async function renderShell() {
     : "";
 
   appEl.innerHTML = `
-    <header class="topbar">
-      <div class="brand">
-        <span class="brand-mark">U</span>
-        <span>upanel</span>
-        ${state.portalFqdn ? `<span class="domain-pill">${esc(state.portalFqdn)}</span>` : ""}
-      </div>
-      <div class="topbar-actions">
-        <span class="user-pill">
-          <span class="mono">${esc(state.me.username)}</span>
-          ${roleBadge(state.me.role)}
-        </span>
-        <button class="btn btn-sm" id="btn-theme" title="切换明暗主题">主题</button>
-        <button class="btn btn-sm" id="btn-chpw">密码</button>
-        <button class="btn btn-sm" id="btn-logout">退出</button>
-      </div>
-    </header>
-    ${banner}
-    <div class="layout">
-      <nav class="sidebar">
-        <div class="nav-group-label">${state.impersonate ? `用户 · ${esc(state.impersonate)}` : "工作台"}</div>
-        ${userNav
-          .map(
-            ([id, label]) =>
-              `<button class="nav-btn ${state.section === id ? "active" : ""}" data-nav="${id}">${ICONS[id] || ""}<span>${label}</span></button>`
-          )
-          .join("")}
-        ${
-          isAdmin()
-            ? `
-          <div class="nav-group-label">管理</div>
-          ${adminNav
+    <div class="bento-shell">
+      <aside class="icon-rail" aria-label="快捷导览">
+        <div class="rail-stack">
+          <div class="brand-mark" style="margin-bottom:10px" title="upanel ${esc(state.portalFqdn)}">U</div>
+          ${userNav
             .map(
               ([id, label]) =>
-                `<button class="nav-btn ${state.section === id ? "active" : ""}" data-nav="${id}">${ICONS[id] || ""}<span>${label}</span></button>`
+                `<button class="rail-btn ${state.section === id ? "active" : ""}" data-nav="${id}" title="${esc(label)}">${ICONS[id] || ""}</button>`
             )
-            .join("")}`
-            : ""
-        }
-      </nav>
-      <main class="main-col" id="main-col">
-        <div class="card muted"><div class="row"><div class="spinner"></div><span>加载中…</span></div></div>
-      </main>
+            .join("")}
+          ${
+            isAdmin()
+              ? `<div class="rail-divider"></div>
+                 ${adminNav
+                   .map(
+                     ([id, label]) =>
+                       `<button class="rail-btn ${state.section === id ? "active" : ""}" data-nav="${id}" title="${esc(label)}">${ICONS[id] || ""}</button>`
+                   )
+                   .join("")}`
+              : ""
+          }
+        </div>
+        <div class="rail-stack">
+          <button class="rail-btn" id="rail-refresh" title="刷新当前页面">${ICONS.refresh}</button>
+          <button class="rail-btn" id="rail-theme" title="切换明暗主题">${ICONS.theme}</button>
+          <button class="rail-btn" id="rail-chpw" title="修改密码">${ICONS.lock}</button>
+          <button class="rail-btn" id="rail-logout" title="退出登录">${ICONS.logout}</button>
+        </div>
+      </aside>
+
+      <div class="shell-content">
+        <header class="mobile-topbar">
+          <div class="brand">
+            <span class="brand-mark" style="width:30px;height:30px;border-radius:9px;font-size:13px">U</span>
+            <span>upanel</span>
+          </div>
+          <div class="row">
+            <button class="btn btn-sm" id="m-theme">主题</button>
+            <button class="btn btn-sm" id="m-chpw">密码</button>
+            <button class="btn btn-sm" id="m-logout">退出</button>
+          </div>
+        </header>
+        ${banner}
+        <div class="layout">
+          <nav class="sidebar">
+            <div class="sidebar-profile">
+              <div class="sidebar-user-row">
+                <div class="row" style="gap:9px">
+                  <span class="avatar-squircle">${esc((activeUser.username || "u").slice(0, 1))}</span>
+                  <div>
+                    <div class="mono" style="font-weight:700;font-size:13.5px">${esc(activeUser.username)}</div>
+                    <div class="small muted">${esc(state.portalFqdn || state.sshHost || "工作台")}</div>
+                  </div>
+                </div>
+                ${roleBadge(activeUser.role)}
+              </div>
+              <div class="sidebar-kv" style="margin-top:4px">
+                <span>端口段</span>
+                <strong class="mono tabular">${esc(portRangeText)}</strong>
+              </div>
+            </div>
+
+            <div class="nav-group-label">${state.impersonate ? `代管 · ${esc(state.impersonate)}` : "工作台"}</div>
+            ${userNav
+              .map(
+                ([id, label]) =>
+                  `<button class="nav-btn ${state.section === id ? "active" : ""}" data-nav="${id}">${ICONS[id] || ""}<span>${label}</span></button>`
+              )
+              .join("")}
+            ${
+              isAdmin()
+                ? `
+              <div class="nav-group-label">管理控制台</div>
+              ${adminNav
+                .map(
+                  ([id, label]) =>
+                    `<button class="nav-btn ${state.section === id ? "active" : ""}" data-nav="${id}">${ICONS[id] || ""}<span>${label}</span></button>`
+                )
+                .join("")}`
+                : ""
+            }
+
+            <div class="sidebar-footer">
+              <button class="btn btn-xs btn-ghost" id="sb-theme">切换主题</button>
+              <button class="btn btn-xs btn-ghost" id="sb-chpw">改密</button>
+              <button class="btn btn-xs btn-ghost" id="sb-logout" style="color:var(--danger)">退出</button>
+            </div>
+          </nav>
+
+          <main class="main-col" id="main-col">
+            <div class="card muted"><div class="row"><div class="spinner"></div><span>加载中…</span></div></div>
+          </main>
+        </div>
+      </div>
     </div>
   `;
 
-  document.getElementById("btn-theme").onclick = toggleTheme;
-  document.getElementById("btn-logout").onclick = async () => {
+  const doLogout = async () => {
+    stopTelemetryPoller();
     try {
       await api("/api/auth/logout", { method: "POST" });
     } catch {}
@@ -817,7 +912,21 @@ async function renderShell() {
     location.hash = "/login";
     renderLogin();
   };
-  document.getElementById("btn-chpw").onclick = openChangePasswordModal;
+
+  ["rail-theme", "m-theme", "sb-theme"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.onclick = toggleTheme;
+  });
+  ["rail-chpw", "m-chpw", "sb-chpw"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.onclick = openChangePasswordModal;
+  });
+  ["rail-logout", "m-logout", "sb-logout"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.onclick = doLogout;
+  });
+  const refBtn = document.getElementById("rail-refresh");
+  if (refBtn) refBtn.onclick = () => renderSection();
 
   const exitBtn = document.getElementById("exit-impersonate");
   if (exitBtn) {
@@ -881,16 +990,20 @@ function openChangePasswordModal() {
 }
 
 async function renderSection() {
+  stopTelemetryPoller();
   const main = document.getElementById("main-col");
   if (!main) return;
   try {
-    if (!state.section.startsWith("admin-")) {
+    if (!state.section.startsWith("admin-") && state.section !== "telemetry") {
       const prof = await api(`/api/users/${targetSlug()}/profile`);
       state.targetProfile = prof.user;
     }
     switch (state.section) {
       case "overview":
         await viewOverview(main);
+        break;
+      case "telemetry":
+        await viewTelemetry(main);
         break;
       case "ssh":
         await viewSshKeys(main);
@@ -919,49 +1032,174 @@ async function renderSection() {
   }
 }
 
-/* 1. Overview */
+/* 1. Overview (Bento Edition) */
+function renderDonutSvg(segments, centerTop, centerSub) {
+  const r = 52;
+  const c = 2 * Math.PI * r;
+  const total = segments.reduce((acc, s) => acc + Math.max(0, s.value), 0) || 1;
+  let offset = 0;
+  const arcs = segments
+    .map((s) => {
+      const frac = Math.max(0, s.value) / total;
+      const len = frac * c;
+      const dash = `${len.toFixed(2)} ${(c - len).toFixed(2)}`;
+      const curOff = -offset;
+      offset += len;
+      if (len < 0.5) return "";
+      return `<circle cx="69" cy="69" r="${r}" fill="none" stroke="${s.color}" stroke-width="20" stroke-dasharray="${dash}" stroke-dashoffset="${curOff.toFixed(2)}" transform="rotate(-90 69 69)" />`;
+    })
+    .join("");
+
+  return `
+    <div class="donut-svg-wrap">
+      <svg width="138" height="138" viewBox="0 0 138 138" aria-hidden="true">
+        <circle cx="69" cy="69" r="${r}" fill="none" stroke="var(--surface-2)" stroke-width="20" />
+        ${arcs}
+      </svg>
+      <div class="donut-center-label">
+        <span class="tabular" style="font-weight:750;font-size:16px">${esc(centerTop)}</span>
+        <span class="small muted" style="font-size:11px">${esc(centerSub)}</span>
+      </div>
+    </div>
+  `;
+}
+
 async function viewOverview(main) {
   const u = state.targetProfile;
+  const [tele] = await Promise.all([
+    api("/api/telemetry?window=5m&max_points=40").catch(() => null),
+  ]);
   const sshCmd = `ssh ${u.username}@${state.sshHost}`;
   const portText = u.port_start ? `${u.port_start} – ${u.port_end}` : "未分配";
+  const cur = tele?.current || null;
+  const mem = cur?.memory || null;
+  const cpu = cur?.cpu || null;
+  const net = cur?.network || null;
+
   main.innerHTML = `
     <div class="page-head">
       <div class="page-title-group">
-        <h2>概览 ${statusBadge(u.status)}</h2>
+        <h2>工作台概览 ${statusBadge(u.status)}</h2>
         <p class="page-sub">家目录 <span class="mono">${esc(u.home_dir)}</span></p>
       </div>
+      <div class="row">
+        <button class="btn btn-soft btn-sm" data-goto="telemetry">机器数据看板 →</button>
+      </div>
     </div>
-    <div class="grid-4">
-      <div class="stat-card"><div class="stat-label">账号</div><div class="stat-value mono">${esc(u.username)}</div></div>
-      <div class="stat-card"><div class="stat-label">可用端口段</div><div class="stat-value mono">${esc(portText)}</div></div>
-      <div class="stat-card"><div class="stat-label">Docker</div><div class="stat-value">${statusBadge(u.docker_status)}</div></div>
-      <div class="stat-card"><div class="stat-label">Antigravity CLI</div><div class="stat-value">${statusBadge(u.agy_status)}</div></div>
-    </div>
-    <div class="card">
-      <h3>SSH 连接</h3>
-      <div class="row-between">
-        <div class="code-box" style="flex:1">${esc(sshCmd)}</div>
-        <div class="row">
-          <button class="btn" id="copy-ssh">复制命令</button>
-          <button class="btn" id="ov-ssh-cfg">生成客户端配置</button>
+
+    ${
+      mem && cpu
+        ? `
+      <div class="card">
+        <div class="row-between" style="margin-bottom:14px">
+          <div>
+            <h3 style="margin:0;font-size:17px">机器实时概况</h3>
+            <div class="small muted">${esc(tele.host?.cpu_model || "")} · ${tele.host?.cpu_cores || "-"} 核 · 已运行 ${esc(fmtDuration(cur.uptime_sec))}</div>
+          </div>
+          <div class="row">
+            ${
+              tele.more_data_url
+                ? `<a class="btn btn-sm" href="${esc(tele.more_data_url)}" target="_blank" rel="noopener noreferrer">更多数据 ↗</a>`
+                : ""
+            }
+            <button class="btn btn-sm btn-primary" data-goto="telemetry">打开数据看板</button>
+          </div>
+        </div>
+        <div class="hero-bento">
+          <div class="donut-stage">
+            ${renderDonutSvg(
+              [
+                { value: mem.used, color: "var(--viz-violet)" },
+                { value: mem.reclaimable, color: "var(--viz-teal)" },
+                { value: mem.unused, color: "var(--viz-mint)" },
+              ],
+              `${mem.pct.toFixed(1)}%`,
+              "内存占用"
+            )}
+            <div class="donut-hero-meta">
+              <div class="donut-hero-num">${esc(fmtBytes(mem.available))}</div>
+              <div class="small" style="font-weight:600;color:var(--text-secondary)">当前可用内存</div>
+              <div class="small muted">总计 ${esc(fmtBytes(mem.total))} · 活跃占用 ${esc(fmtBytes(mem.used))}</div>
+              <div class="legend-list">
+                <span class="legend-item"><span class="legend-dot" style="background:var(--viz-violet)"></span>应用占用</span>
+                <span class="legend-item"><span class="legend-dot" style="background:var(--viz-teal)"></span>页面缓存</span>
+                <span class="legend-item"><span class="legend-dot" style="background:var(--viz-mint)"></span>空闲</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="pill-cards-grid">
+            <div class="pill-subcard">
+              <div class="pill-subcard-title"><span>CPU 负载</span><span class="mono muted">${cur.load?.load_1 ?? 0}</span></div>
+              <div class="pill-subcard-val">${cpu.total.toFixed(1)}% 使用中</div>
+              <div class="thick-track"><div class="thick-fill violet" style="width:${Math.max(4, Math.min(100, cpu.total))}%"></div></div>
+              <div class="pill-subcard-foot">共 ${tele.host?.cpu_cores || "-"} 核 · 空闲 ${cpu.idle.toFixed(1)}%</div>
+            </div>
+            <div class="pill-subcard">
+              <div class="pill-subcard-title"><span>网络吞吐</span><span class="mono muted">实时</span></div>
+              <div class="pill-subcard-val">↓ ${esc(fmtRate(net?.rx_bps || 0))}</div>
+              <div class="thick-track"><div class="thick-fill" style="width:${Math.max(6, Math.min(100, ((net?.rx_bps || 0) + (net?.tx_bps || 0)) / (10 * 1024 * 1024) * 100))}%"></div></div>
+              <div class="pill-subcard-foot">↑ 发送 ${esc(fmtRate(net?.tx_bps || 0))}</div>
+            </div>
+          </div>
+        </div>
+      </div>`
+        : ""
+    }
+
+    <div class="bento-asym">
+      <div class="card card-tight">
+        <div class="card-tinted-head">
+          <div class="small muted">账号与开发环境</div>
+          <div style="font-size:22px;font-weight:750;margin-top:2px" class="mono">${esc(u.username)}@${esc(state.sshHost)}</div>
+        </div>
+        <div style="padding:16px 20px;display:flex;flex-direction:column;gap:12px">
+          <div class="row-between">
+            <span class="muted">专属端口范围</span>
+            <span class="mono" style="font-weight:700">${esc(portText)}</span>
+          </div>
+          <div class="row-between">
+            <span class="muted">Docker 容器引擎</span>
+            <span>${statusBadge(u.docker_status)}</span>
+          </div>
+          <div class="row-between">
+            <span class="muted">Antigravity CLI</span>
+            <span>${statusBadge(u.agy_status)}</span>
+          </div>
+          <div class="row" style="margin-top:4px">
+            <div class="code-box" style="flex:1">${esc(sshCmd)}</div>
+            <button class="btn" id="copy-ssh">复制命令</button>
+            <button class="btn btn-primary" id="ov-ssh-cfg">客户端配置</button>
+          </div>
         </div>
       </div>
-    </div>
-    <div class="grid-3">
+
       <div class="card">
-        <h3>SSH 密钥</h3>
-        <p class="muted small" style="margin:0 0 12px">管理公钥或一键生成密钥对与客户端配置。</p>
-        <button class="btn btn-sm" data-goto="ssh">前往管理 →</button>
-      </div>
-      <div class="card">
-        <h3>Docker 容器</h3>
-        <p class="muted small" style="margin:0 0 12px">管理独立守护进程下的容器、镜像与虚拟网络。</p>
-        <button class="btn btn-sm" data-goto="docker">前往管理 →</button>
-      </div>
-      <div class="card">
-        <h3>反向代理</h3>
-        <p class="muted small" style="margin:0 0 12px">将本地容器或服务端口绑定至子域名或自定义域名。</p>
-        <button class="btn btn-sm" data-goto="routes">前往管理 →</button>
+        <div class="row-between" style="margin-bottom:12px">
+          <h3 style="margin:0">快捷模块</h3>
+        </div>
+        <div class="tile-grid-2">
+          <div class="mini-tile clickable" data-goto="ssh">
+            <div class="row-between"><span class="tile-icon indigo">K</span><span class="small muted">SSH</span></div>
+            <div style="font-weight:700">SSH 密钥</div>
+            <div class="small muted">公钥管理与密钥对生成</div>
+          </div>
+          <div class="mini-tile clickable" data-goto="routes">
+            <div class="row-between"><span class="tile-icon teal">R</span><span class="small muted">HTTPS</span></div>
+            <div style="font-weight:700">反向代理</div>
+            <div class="small muted">泛域子域名与独立证书</div>
+          </div>
+          <div class="mini-tile clickable" data-goto="docker">
+            <div class="row-between"><span class="tile-icon violet">D</span><span class="small muted">Rootless</span></div>
+            <div style="font-weight:700">Docker 容器</div>
+            <div class="small muted">容器、镜像与虚拟网络</div>
+          </div>
+          <div class="mini-tile clickable" data-goto="agy">
+            <div class="row-between"><span class="tile-icon mint">A</span><span class="small muted">CLI</span></div>
+            <div style="font-weight:700">Antigravity CLI</div>
+            <div class="small muted">版本切换与远程控制</div>
+          </div>
+        </div>
       </div>
     </div>
   `;
@@ -973,6 +1211,610 @@ async function viewOverview(main) {
       await renderShell();
     };
   });
+}
+
+/* 1B. Machine Telemetry Dashboard (Custom SVG Donut + High-DPI Interactive Canvas Charts) */
+function niceAxisCeiling(maxVal, kind) {
+  if (kind === "pct") {
+    const v = Math.max(15, maxVal * 1.22);
+    for (const step of [20, 25, 40, 50, 75, 100]) {
+      if (v <= step) return step;
+    }
+    return 100;
+  }
+  if (maxVal <= 0) return kind === "bytes" ? 1024 * 1024 * 1024 : 1024 * 100;
+  const target = maxVal * 1.2;
+  const base = kind === "bytes" || kind === "bps" ? 1024 : 10;
+  const exp = Math.floor(Math.log(target) / Math.log(base));
+  const unit = Math.pow(base, Math.max(0, exp));
+  const norm = target / unit;
+  for (const m of [1, 1.5, 2, 2.5, 4, 5, 8, 10, 16, 20, 32, 50, 64, 100, 128, 250, 512, 1024]) {
+    if (norm <= m) return m * unit;
+  }
+  return Math.ceil(norm) * unit;
+}
+
+function formatAxisTick(val, kind) {
+  if (kind === "pct") return `${Math.round(val)}%`;
+  if (kind === "bytes") return fmtBytes(val);
+  if (kind === "bps") return fmtRate(val);
+  return val.toFixed(1);
+}
+
+function formatClockTick(tsSec, spanSec) {
+  const d = new Date(tsSec * 1000);
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  const ss = String(d.getSeconds()).padStart(2, "0");
+  if (spanSec <= 900) return `${hh}:${mm}:${ss}`;
+  if (spanSec > 21600) {
+    const mo = String(d.getMonth() + 1).padStart(2, "0");
+    const da = String(d.getDate()).padStart(2, "0");
+    return `${mo}/${da} ${hh}:${mm}`;
+  }
+  return `${hh}:${mm}`;
+}
+
+function createTelemetryChart(canvas, tooltipEl, { kind = "pct", lines = [], fixedMax = null }) {
+  let payload = { ts: [], seriesMap: {} };
+  let hoverIdx = -1;
+
+  const drawSmoothPath = (ctx, pts) => {
+    if (pts.length === 0) return;
+    ctx.moveTo(pts[0].x, pts[0].y);
+    if (pts.length === 1) {
+      ctx.lineTo(pts[0].x + 1, pts[0].y);
+      return;
+    }
+    for (let i = 0; i < pts.length - 1; i++) {
+      const p0 = pts[i];
+      const p1 = pts[i + 1];
+      const mx = (p0.x + p1.x) / 2;
+      ctx.bezierCurveTo(mx, p0.y, mx, p1.y, p1.x, p1.y);
+    }
+  };
+
+  const render = () => {
+    if (!canvas.isConnected) return;
+    const rect = canvas.getBoundingClientRect();
+    const w = Math.max(180, rect.width);
+    const h = Math.max(130, rect.height);
+    const dpr = window.devicePixelRatio || 1;
+    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+    }
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+
+    const cs = getComputedStyle(document.documentElement);
+    const gridColor = cs.getPropertyValue("--viz-grid").trim() || "rgba(15,23,42,0.07)";
+    const mutedColor = cs.getPropertyValue("--muted").trim() || "#6b7280";
+    const surfaceColor = cs.getPropertyValue("--surface").trim() || "#ffffff";
+
+    const padL = kind === "pct" ? 42 : 66;
+    const padR = 12;
+    const padT = 12;
+    const padB = 24;
+    const plotW = Math.max(40, w - padL - padR);
+    const plotH = Math.max(40, h - padT - padB);
+
+    const ts = payload.ts || [];
+    const n = ts.length;
+
+    let peak = 0;
+    for (const ln of lines) {
+      const arr = payload.seriesMap[ln.key] || [];
+      for (const v of arr) {
+        if (typeof v === "number" && v > peak) peak = v;
+      }
+    }
+    const maxY = fixedMax !== null ? fixedMax : niceAxisCeiling(peak, kind);
+
+    // Horizontal grid & Y ticks
+    ctx.font = "500 11px ui-monospace, SFMono-Regular, Menlo, monospace";
+    ctx.textAlign = "right";
+    ctx.textBaseline = "middle";
+    const steps = 4;
+    for (let i = 0; i <= steps; i++) {
+      const frac = i / steps;
+      const y = padT + plotH - frac * plotH;
+      ctx.strokeStyle = gridColor;
+      ctx.lineWidth = 1;
+      ctx.setLineDash(i === 0 ? [] : [3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(padL, y);
+      ctx.lineTo(padL + plotW, y);
+      ctx.stroke();
+
+      ctx.fillStyle = mutedColor;
+      const val = maxY * frac;
+      ctx.fillText(i === 0 ? "0" : formatAxisTick(val, kind), padL - 8, y);
+    }
+    ctx.setLineDash([]);
+
+    if (n === 0) return;
+
+    const tMin = ts[0];
+    const tMax = ts[n - 1] > tMin ? ts[n - 1] : tMin + 1;
+    const span = tMax - tMin;
+
+    // X time labels
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    const xTicks = Math.min(5, Math.max(2, Math.floor(plotW / 105)));
+    for (let i = 0; i < xTicks; i++) {
+      const frac = xTicks === 1 ? 0.5 : i / (xTicks - 1);
+      const x = padL + frac * plotW;
+      const tVal = tMin + frac * span;
+      ctx.fillStyle = mutedColor;
+      ctx.fillText(formatClockTick(tVal, span), x, padT + plotH + 7);
+    }
+
+    const xOf = (idx) => (n === 1 ? padL + plotW / 2 : padL + ((ts[idx] - tMin) / span) * plotW);
+    const yOf = (val) => {
+      const clamped = Math.max(0, Math.min(maxY, Number(val) || 0));
+      return padT + plotH - (clamped / (maxY || 1)) * plotH;
+    };
+
+    const computedPts = {};
+    for (const ln of lines) {
+      const arr = payload.seriesMap[ln.key] || [];
+      const color = ln.color.startsWith("var(")
+        ? cs.getPropertyValue(ln.color.slice(4, -1)).trim() || "#635bff"
+        : ln.color;
+      ln._resolvedColor = color;
+      const pts = [];
+      for (let i = 0; i < n; i++) {
+        pts.push({ x: xOf(i), y: yOf(arr[i] ?? 0), v: arr[i] ?? 0 });
+      }
+      computedPts[ln.key] = pts;
+
+      if (ln.fill && pts.length > 1) {
+        const grad = ctx.createLinearGradient(0, padT, 0, padT + plotH);
+        grad.addColorStop(0, ln.fillTop || "rgba(99, 91, 255, 0.24)");
+        grad.addColorStop(1, "rgba(99, 91, 255, 0.0)");
+        ctx.save();
+        ctx.beginPath();
+        drawSmoothPath(ctx, pts);
+        ctx.lineTo(pts[pts.length - 1].x, padT + plotH);
+        ctx.lineTo(pts[0].x, padT + plotH);
+        ctx.closePath();
+        ctx.fillStyle = grad;
+        ctx.fill();
+        ctx.restore();
+      }
+
+      ctx.save();
+      ctx.beginPath();
+      drawSmoothPath(ctx, pts);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = ln.width || 2.2;
+      ctx.lineJoin = "round";
+      ctx.lineCap = "round";
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Hover crosshair & tooltip
+    if (hoverIdx >= 0 && hoverIdx < n) {
+      const hx = xOf(hoverIdx);
+      ctx.save();
+      ctx.strokeStyle = mutedColor;
+      ctx.globalAlpha = 0.4;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(hx, padT);
+      ctx.lineTo(hx, padT + plotH);
+      ctx.stroke();
+      ctx.restore();
+
+      for (const ln of lines) {
+        const pt = computedPts[ln.key]?.[hoverIdx];
+        if (!pt) continue;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, 4.5, 0, Math.PI * 2);
+        ctx.fillStyle = surfaceColor;
+        ctx.fill();
+        ctx.lineWidth = 2.4;
+        ctx.strokeStyle = ln._resolvedColor;
+        ctx.stroke();
+      }
+
+      if (tooltipEl) {
+        const timeStr = new Date(ts[hoverIdx] * 1000).toLocaleTimeString("zh-CN", { hour12: false });
+        tooltipEl.innerHTML = `
+          <div class="mono muted" style="margin-bottom:4px;font-size:11px">${esc(timeStr)}</div>
+          ${lines
+            .map((ln) => {
+              const v = payload.seriesMap[ln.key]?.[hoverIdx] ?? 0;
+              return `<div class="row-between" style="gap:12px">
+                <span class="legend-item"><span class="legend-dot" style="background:${ln._resolvedColor}"></span>${esc(ln.label)}</span>
+                <strong class="mono tabular">${esc(formatAxisTick(v, kind))}</strong>
+              </div>`;
+            })
+            .join("")}
+        `;
+        tooltipEl.classList.remove("hidden");
+        const tw = tooltipEl.offsetWidth || 160;
+        const leftPos = Math.max(padL, Math.min(w - tw - 8, hx + 12 > w - tw - 8 ? hx - tw - 12 : hx + 12));
+        tooltipEl.style.left = `${leftPos}px`;
+      }
+    } else if (tooltipEl) {
+      tooltipEl.classList.add("hidden");
+    }
+  };
+
+  canvas.onmousemove = (e) => {
+    const ts = payload.ts || [];
+    if (!ts.length) return;
+    const rect = canvas.getBoundingClientRect();
+    const padL = kind === "pct" ? 42 : 66;
+    const padR = 12;
+    const plotW = Math.max(40, rect.width - padL - padR);
+    const mx = e.clientX - rect.left;
+    const frac = Math.max(0, Math.min(1, (mx - padL) / plotW));
+    const targetT = ts[0] + frac * (ts[ts.length - 1] - ts[0]);
+    let best = 0;
+    let bestDiff = Infinity;
+    for (let i = 0; i < ts.length; i++) {
+      const d = Math.abs(ts[i] - targetT);
+      if (d < bestDiff) {
+        bestDiff = d;
+        best = i;
+      }
+    }
+    hoverIdx = best;
+    render();
+  };
+
+  canvas.onmouseleave = () => {
+    hoverIdx = -1;
+    render();
+  };
+
+  const ro = new ResizeObserver(() => render());
+  ro.observe(canvas);
+  const onTheme = () => render();
+  window.addEventListener("upanel-theme-change", onTheme);
+
+  return {
+    update(ts, seriesMap, newFixedMax = fixedMax) {
+      payload = { ts, seriesMap };
+      fixedMax = newFixedMax;
+      if (hoverIdx >= ts.length) hoverIdx = -1;
+      render();
+    },
+    destroy() {
+      ro.disconnect();
+      window.removeEventListener("upanel-theme-change", onTheme);
+    },
+  };
+}
+
+async function viewTelemetry(main) {
+  const data = await api(`/api/telemetry?window=${encodeURIComponent(state.telemetryWindow)}&max_points=180`);
+  const host = data.host || {};
+  const moreUrl = data.more_data_url || "/grafana/d/upanel-host/host-telemetry";
+
+  main.innerHTML = `
+    <div class="page-head">
+      <div class="page-title-group">
+        <h2>机器数据看板</h2>
+        <p class="page-sub" id="tm-host-sub"></p>
+      </div>
+      <div class="row">
+        <div class="seg-tabs" id="tm-win-tabs">
+          ${["5m", "15m", "1h", "6h", "24h"]
+            .map(
+              (w) =>
+                `<button type="button" class="seg-btn ${state.telemetryWindow === w ? "active" : ""}" data-tm-win="${w}">${w}</button>`
+            )
+            .join("")}
+        </div>
+        <button type="button" class="btn btn-sm" id="tm-live-toggle">
+          <span class="live-dot ${state.telemetryLive ? "" : "paused"}" id="tm-live-dot"></span>
+          <span id="tm-live-txt">${state.telemetryLive ? "实时 3s" : "已暂停"}</span>
+        </button>
+        <a class="btn btn-sm btn-primary" id="tm-more-link" href="${esc(moreUrl)}" target="_blank" rel="noopener noreferrer">更多数据 ↗</a>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="row-between" style="margin-bottom:14px">
+        <div>
+          <h3 style="margin:0;font-size:17.5px">资源分配总览</h3>
+          <div class="small muted" id="tm-source-label"></div>
+        </div>
+        <div class="row" id="tm-top-badges"></div>
+      </div>
+      <div class="hero-bento">
+        <div class="donut-stage" id="tm-donut-box"></div>
+        <div class="pill-cards-grid" id="tm-pill-cards"></div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="row-between">
+          <div>
+            <h3 style="margin:0">CPU 使用率</h3>
+            <div class="legend-list" style="margin-top:4px">
+              <span class="legend-item"><span class="legend-dot" style="background:var(--viz-violet)"></span>总使用率</span>
+              <span class="legend-item"><span class="legend-dot" style="background:var(--viz-teal)"></span>用户态</span>
+              <span class="legend-item"><span class="legend-dot" style="background:var(--viz-mint)"></span>内核态</span>
+              <span class="legend-item"><span class="legend-dot" style="background:var(--viz-amber)"></span>I/O Wait</span>
+            </div>
+          </div>
+          <div class="mono tabular" style="font-size:22px;font-weight:750" id="tm-cpu-now">-</div>
+        </div>
+        <div class="chart-stage">
+          <canvas class="chart-canvas" id="tm-chart-cpu"></canvas>
+          <div class="chart-tooltip hidden" id="tm-tip-cpu"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="row-between">
+          <div>
+            <h3 style="margin:0">内存占用趋势</h3>
+            <div class="legend-list" style="margin-top:4px">
+              <span class="legend-item"><span class="legend-dot" style="background:var(--viz-violet)"></span>活跃应用占用</span>
+              <span class="legend-item"><span class="legend-dot" style="background:var(--viz-teal)"></span>可回收页面缓存</span>
+            </div>
+          </div>
+          <div class="mono tabular" style="font-size:22px;font-weight:750" id="tm-mem-now">-</div>
+        </div>
+        <div class="chart-stage">
+          <canvas class="chart-canvas" id="tm-chart-mem"></canvas>
+          <div class="chart-tooltip hidden" id="tm-tip-mem"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="bento-asym">
+      <div class="card">
+        <div class="row-between">
+          <div>
+            <h3 style="margin:0">网络实时吞吐</h3>
+            <div class="legend-list" style="margin-top:4px">
+              <span class="legend-item"><span class="legend-dot" style="background:var(--viz-teal)"></span>接收 Inbound (RX)</span>
+              <span class="legend-item"><span class="legend-dot" style="background:var(--viz-violet)"></span>发送 Outbound (TX)</span>
+            </div>
+          </div>
+          <div class="row" style="gap:14px">
+            <div style="text-align:right">
+              <div class="small muted">↓ 接收</div>
+              <div class="mono tabular" style="font-weight:700;color:var(--viz-teal)" id="tm-rx-now">-</div>
+            </div>
+            <div style="text-align:right">
+              <div class="small muted">↑ 发送</div>
+              <div class="mono tabular" style="font-weight:700;color:var(--viz-violet)" id="tm-tx-now">-</div>
+            </div>
+          </div>
+        </div>
+        <div class="chart-stage tall">
+          <canvas class="chart-canvas" id="tm-chart-net"></canvas>
+          <div class="chart-tooltip hidden" id="tm-tip-net"></div>
+        </div>
+      </div>
+
+      <div class="card card-tight">
+        <div class="card-tinted-head">
+          <div class="small muted">网络接口与系统负载</div>
+          <div class="mono tabular" style="font-size:20px;font-weight:750;margin-top:2px" id="tm-net-total">-</div>
+          <div class="small muted" id="tm-net-pps">-</div>
+        </div>
+        <div id="tm-nics-list"></div>
+        <div style="padding:14px 18px">
+          <div class="tile-grid-2" id="tm-sys-tiles"></div>
+          <a class="card-cta-bar" href="${esc(moreUrl)}" target="_blank" rel="noopener noreferrer">
+            更多数据（打开本机 Grafana 详细监控） ↗
+          </a>
+        </div>
+      </div>
+    </div>
+  `;
+
+  const cpuChart = createTelemetryChart(
+    document.getElementById("tm-chart-cpu"),
+    document.getElementById("tm-tip-cpu"),
+    {
+      kind: "pct",
+      lines: [
+        { key: "cpu_total", label: "总计", color: "var(--viz-violet)", fill: true, fillTop: "rgba(99, 91, 255, 0.22)", width: 2.3 },
+        { key: "cpu_user", label: "用户态", color: "var(--viz-teal)", width: 1.7 },
+        { key: "cpu_system", label: "内核态", color: "var(--viz-mint)", width: 1.7 },
+        { key: "cpu_iowait", label: "I/O Wait", color: "var(--viz-amber)", width: 1.5 },
+      ],
+    }
+  );
+
+  const memChart = createTelemetryChart(
+    document.getElementById("tm-chart-mem"),
+    document.getElementById("tm-tip-mem"),
+    {
+      kind: "bytes",
+      lines: [
+        { key: "mem_used", label: "活跃占用", color: "var(--viz-violet)", fill: true, fillTop: "rgba(99, 91, 255, 0.22)", width: 2.3 },
+        { key: "mem_cache", label: "页面缓存", color: "var(--viz-teal)", fill: true, fillTop: "rgba(98, 182, 203, 0.16)", width: 1.9 },
+      ],
+    }
+  );
+
+  const netChart = createTelemetryChart(
+    document.getElementById("tm-chart-net"),
+    document.getElementById("tm-tip-net"),
+    {
+      kind: "bps",
+      lines: [
+        { key: "net_rx_bps", label: "接收 RX", color: "var(--viz-teal)", fill: true, fillTop: "rgba(98, 182, 203, 0.24)", width: 2.3 },
+        { key: "net_tx_bps", label: "发送 TX", color: "var(--viz-violet)", fill: true, fillTop: "rgba(99, 91, 255, 0.18)", width: 2.1 },
+      ],
+    }
+  );
+
+  const applySnapshot = (snap) => {
+    if (!document.getElementById("tm-chart-cpu")) return;
+    const h = snap.host || host;
+    const cur = snap.current || {};
+    const cpu = cur.cpu || { total: 0, user: 0, system: 0, iowait: 0, idle: 100, cores: [] };
+    const mem = cur.memory || { total: 1, used: 0, available: 0, reclaimable: 0, unused: 0, pct: 0 };
+    const swp = cur.swap || { total: 0, used: 0, pct: 0 };
+    const net = cur.network || { rx_bps: 0, tx_bps: 0, rx_pps: 0, tx_pps: 0, rx_total: 0, tx_total: 0 };
+    const ld = cur.load || { load_1: 0, load_5: 0, load_15: 0, procs_running: 0, procs_total: 0 };
+    const disks = cur.disks || {};
+    const primaryDisk = disks.data || disks.root || { path: "/", total: 0, used: 0, free: 0, pct: 0 };
+    const rootDisk = disks.root || primaryDisk;
+
+    document.getElementById("tm-host-sub").textContent = `${h.cpu_model || "Linux"} · ${h.cpu_cores || "-"} 核 (${h.arch || "-"}) · 内核 ${h.kernel || "-"} · 已运行 ${fmtDuration(cur.uptime_sec)}`;
+    document.getElementById("tm-source-label").textContent =
+      snap.source === "grafana_api"
+        ? `数据源：本机 Grafana / Prometheus 时序库 · 窗口 ${snap.window}`
+        : `数据源：本机实时环形采样缓存 · 窗口 ${snap.window}`;
+
+    document.getElementById("tm-top-badges").innerHTML = `
+      <span class="badge mono">Load ${ld.load_1} / ${ld.load_5} / ${ld.load_15}</span>
+      <span class="badge badge-success badge-dot">${esc(h.hostname || "host")}</span>
+    `;
+
+    document.getElementById("tm-donut-box").innerHTML = `
+      ${renderDonutSvg(
+        [
+          { value: mem.used, color: "var(--viz-violet)" },
+          { value: mem.reclaimable, color: "var(--viz-teal)" },
+          { value: mem.unused, color: "var(--viz-mint)" },
+        ],
+        `${mem.pct.toFixed(1)}%`,
+        "已用内存"
+      )}
+      <div class="donut-hero-meta">
+        <div class="donut-hero-num">${esc(fmtBytes(mem.available))}</div>
+        <div class="small" style="font-weight:600;color:var(--text-secondary)">可用内存 (Available)</div>
+        <div class="small muted">总容量 ${esc(fmtBytes(mem.total))}</div>
+        <div class="legend-list">
+          <span class="legend-item"><span class="legend-dot" style="background:var(--viz-violet)"></span>应用 ${esc(fmtBytes(mem.used))}</span>
+          <span class="legend-item"><span class="legend-dot" style="background:var(--viz-teal)"></span>缓存 ${esc(fmtBytes(mem.reclaimable))}</span>
+          <span class="legend-item"><span class="legend-dot" style="background:var(--viz-mint)"></span>空闲 ${esc(fmtBytes(mem.unused))}</span>
+        </div>
+      </div>
+    `;
+
+    const coresHtml =
+      cpu.cores && cpu.cores.length > 0
+        ? `<div class="core-bars" title="各核心实时使用率">
+            ${cpu.cores
+              .map(
+                (c, idx) =>
+                  `<div class="core-bar-track" title="CPU ${idx}: ${c.toFixed(1)}%"><div class="core-bar-fill" style="height:${Math.max(8, Math.min(100, c))}%"></div></div>`
+              )
+              .join("")}
+           </div>`
+        : "";
+
+    document.getElementById("tm-pill-cards").innerHTML = `
+      <div class="pill-subcard">
+        <div class="pill-subcard-title"><span>CPU 算力</span><span class="mono muted">${h.cpu_cores || "-"} Cores</span></div>
+        <div class="pill-subcard-val">${(100 - cpu.total).toFixed(1)}% 空闲可用</div>
+        <div class="thick-track"><div class="thick-fill violet" style="width:${Math.max(3, Math.min(100, cpu.total))}%"></div></div>
+        ${coresHtml}
+        <div class="pill-subcard-foot">当前占用 ${cpu.total.toFixed(1)}% · User ${cpu.user.toFixed(1)}%</div>
+      </div>
+      <div class="pill-subcard">
+        <div class="pill-subcard-title"><span>${disks.data ? "数据盘容量" : "系统盘容量"}</span><span class="mono muted">${esc(primaryDisk.path)}</span></div>
+        <div class="pill-subcard-val">${esc(fmtBytes(primaryDisk.free))} 剩余</div>
+        <div class="thick-track"><div class="thick-fill" style="width:${Math.max(3, Math.min(100, primaryDisk.pct || 0))}%"></div></div>
+        <div class="pill-subcard-foot">已用 ${esc(fmtBytes(primaryDisk.used))} / ${esc(fmtBytes(primaryDisk.total))} (${primaryDisk.pct || 0}%)</div>
+      </div>
+    `;
+
+    document.getElementById("tm-cpu-now").textContent = `${cpu.total.toFixed(1)}%`;
+    document.getElementById("tm-mem-now").textContent = `${fmtBytes(mem.used)} (${mem.pct.toFixed(1)}%)`;
+    document.getElementById("tm-rx-now").textContent = fmtRate(net.rx_bps);
+    document.getElementById("tm-tx-now").textContent = fmtRate(net.tx_bps);
+    document.getElementById("tm-net-total").textContent = `↓ ${fmtBytes(net.rx_total)} · ↑ ${fmtBytes(net.tx_total)}`;
+    document.getElementById("tm-net-pps").textContent = `包速率：↓ ${Math.round(net.rx_pps)} pkt/s · ↑ ${Math.round(net.tx_pps)} pkt/s`;
+
+    const physNics = (cur.interfaces || []).filter((x) => !x.virtual).slice(0, 4);
+    const nicsToShow = physNics.length > 0 ? physNics : (cur.interfaces || []).slice(0, 3);
+    document.getElementById("tm-nics-list").innerHTML = nicsToShow
+      .map(
+        (nic) => `
+        <div class="nic-row">
+          <div>
+            <div class="row" style="gap:6px">
+              <span class="mono" style="font-weight:700">${esc(nic.name)}</span>
+              <span class="badge ${nic.virtual ? "" : "badge-info"}">${nic.virtual ? "虚拟" : "物理网卡"}</span>
+            </div>
+            <div class="small muted">累计 ↓ ${esc(fmtBytes(nic.rx_bytes))} / ↑ ${esc(fmtBytes(nic.tx_bytes))}</div>
+          </div>
+          <div style="text-align:right" class="mono small tabular">
+            <div style="color:var(--viz-teal);font-weight:600">↓ ${esc(fmtRate(nic.rx_bps))}</div>
+            <div style="color:var(--viz-violet)">↑ ${esc(fmtRate(nic.tx_bps))}</div>
+          </div>
+        </div>`
+      )
+      .join("");
+
+    document.getElementById("tm-sys-tiles").innerHTML = `
+      <div class="mini-tile">
+        <div class="row-between"><span class="tile-icon indigo">L</span><span class="small muted">1m / 5m / 15m</span></div>
+        <div class="mono tabular" style="font-weight:700">${ld.load_1} · ${ld.load_5} · ${ld.load_15}</div>
+      </div>
+      <div class="mini-tile">
+        <div class="row-between"><span class="tile-icon mint">P</span><span class="small muted">运行 / 总进程</span></div>
+        <div class="mono tabular" style="font-weight:700">${ld.procs_running} / ${ld.procs_total}</div>
+      </div>
+      <div class="mini-tile">
+        <div class="row-between"><span class="tile-icon teal">R</span><span class="small muted">根分区 /</span></div>
+        <div class="mono tabular" style="font-weight:700">${esc(fmtBytes(rootDisk.free))} 可用</div>
+      </div>
+      <div class="mini-tile">
+        <div class="row-between"><span class="tile-icon violet">S</span><span class="small muted">Swap 交换区</span></div>
+        <div class="mono tabular" style="font-weight:700">${swp.total > 0 ? `${swp.pct.toFixed(0)}% 已用` : "未启用"}</div>
+      </div>
+    `;
+
+    const ser = snap.series || {};
+    cpuChart.update(ser.ts || [], ser);
+    memChart.update(ser.ts || [], ser, mem.total > 0 ? mem.total : null);
+    netChart.update(ser.ts || [], ser);
+  };
+
+  applySnapshot(data);
+
+  const refreshLive = async () => {
+    if (document.hidden || state.section !== "telemetry") return;
+    try {
+      const next = await api(`/api/telemetry?window=${encodeURIComponent(state.telemetryWindow)}&max_points=180`);
+      applySnapshot(next);
+    } catch {}
+  };
+
+  const syncPoller = () => {
+    stopTelemetryPoller();
+    if (state.telemetryLive) {
+      state.telemetryTimer = setInterval(refreshLive, 3000);
+    }
+  };
+  syncPoller();
+
+  main.querySelectorAll("[data-tm-win]").forEach((btn) => {
+    btn.onclick = async () => {
+      state.telemetryWindow = btn.dataset.tmWin;
+      main.querySelectorAll("[data-tm-win]").forEach((x) => x.classList.toggle("active", x === btn));
+      await refreshLive();
+    };
+  });
+
+  document.getElementById("tm-live-toggle").onclick = () => {
+    state.telemetryLive = !state.telemetryLive;
+    document.getElementById("tm-live-dot").classList.toggle("paused", !state.telemetryLive);
+    document.getElementById("tm-live-txt").textContent = state.telemetryLive ? "实时 3s" : "已暂停";
+    syncPoller();
+  };
 }
 
 /* 2. SSH Keys */

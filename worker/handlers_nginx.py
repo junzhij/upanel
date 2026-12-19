@@ -81,10 +81,44 @@ def _proxy_location_block(
     )
 
 
+def _grafana_sso_locations(portal_upstream: str, grafana_upstream: str) -> str:
+    return (
+        "    location = /_upanel_auth_verify {\n"
+        "        internal;\n"
+        f"        proxy_pass http://{portal_upstream}/api/auth/nginx-verify;\n"
+        "        proxy_pass_request_body off;\n"
+        '        proxy_set_header Content-Length "";\n'
+        "        proxy_set_header Cookie $http_cookie;\n"
+        "        proxy_set_header X-Original-URI $request_uri;\n"
+        "    }\n\n"
+        "    location = /grafana {\n"
+        "        return 302 $scheme://$host/grafana/;\n"
+        "    }\n\n"
+        "    location ^~ /grafana/ {\n"
+        "        auth_request /_upanel_auth_verify;\n"
+        "        auth_request_set $upanel_auth_user $upstream_http_x_upanel_user;\n"
+        "        auth_request_set $upanel_grafana_role $upstream_http_x_upanel_grafana_role;\n"
+        "        error_page 401 =302 /#/login;\n"
+        f"        proxy_pass http://{grafana_upstream};\n"
+        "        proxy_http_version 1.1;\n"
+        "        proxy_set_header Host $host;\n"
+        "        proxy_set_header X-Real-IP $remote_addr;\n"
+        "        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n"
+        "        proxy_set_header X-Forwarded-Proto $scheme;\n"
+        "        proxy_set_header X-WEBAUTH-USER $upanel_auth_user;\n"
+        "        proxy_set_header X-WEBAUTH-ROLE $upanel_grafana_role;\n"
+        "        proxy_set_header Upgrade $http_upgrade;\n"
+        "        proxy_set_header Connection $connection_upgrade;\n"
+        "        proxy_read_timeout 300s;\n"
+        "    }\n"
+    )
+
+
 def render_portal_conf(
     portal_fqdn: str,
     *,
     upstream: str,
+    grafana_upstream: str = "127.0.0.1:18300",
     cert_path: str | None = None,
     key_path: str | None = None,
 ) -> str:
@@ -94,6 +128,7 @@ def render_portal_conf(
         '    add_header X-Frame-Options "DENY" always;\n'
         '    add_header Referrer-Policy "same-origin" always;\n'
     )
+    grafana_block = _grafana_sso_locations(upstream, grafana_upstream)
     proxy = _proxy_location_block(upstream, websocket=True, client_max_body="16m")
     if cert_path and key_path:
         return (
@@ -116,6 +151,7 @@ def render_portal_conf(
             f"    ssl_certificate_key {key_path};\n"
             f"{_SECURITY_TLS_BLOCK}"
             f"{headers}"
+            f"{grafana_block}"
             f"{proxy}"
             "}\n"
         )
@@ -127,6 +163,7 @@ def render_portal_conf(
         f"    server_name {fqdn};\n"
         f"{_ACME_LOCATION}"
         f"{headers}"
+        f"{grafana_block}"
         f"{proxy}"
         "}\n"
     )
@@ -360,6 +397,7 @@ def sync_portal(
     conf = render_portal_conf(
         fqdn,
         upstream=cfg.portal_upstream,
+        grafana_upstream=cfg.grafana_upstream,
         cert_path=container_cert,
         key_path=container_key,
     )

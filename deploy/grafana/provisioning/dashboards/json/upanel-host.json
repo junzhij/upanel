@@ -1,0 +1,193 @@
+{
+  "annotations": { "list": [] },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "links": [],
+  "panels": [
+    {
+      "datasource": { "type": "prometheus", "uid": "upanel-prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "max": 100,
+          "custom": { "fillOpacity": 18, "lineWidth": 2, "showPoints": "never" }
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "id": 1,
+      "title": "CPU Usage by Mode",
+      "type": "timeseries",
+      "targets": [
+        { "expr": "avg(rate(node_cpu_seconds_total{mode=\"user\"}[1m])) * 100", "legendFormat": "User", "refId": "A" },
+        { "expr": "avg(rate(node_cpu_seconds_total{mode=\"system\"}[1m])) * 100", "legendFormat": "System", "refId": "B" },
+        { "expr": "avg(rate(node_cpu_seconds_total{mode=\"iowait\"}[1m])) * 100", "legendFormat": "I/O Wait", "refId": "C" },
+        { "expr": "avg(rate(node_cpu_seconds_total{mode=~\"irq|softirq\"}[1m])) * 100", "legendFormat": "IRQ / SoftIRQ", "refId": "D" },
+        { "expr": "avg(rate(node_cpu_seconds_total{mode=\"steal\"}[1m])) * 100", "legendFormat": "Steal", "refId": "E" }
+      ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "upanel-prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "max": 100,
+          "custom": { "fillOpacity": 8, "lineWidth": 1.5, "showPoints": "never" }
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "id": 2,
+      "title": "Per-Core CPU Utilization",
+      "type": "timeseries",
+      "targets": [
+        { "expr": "100 - (rate(node_cpu_seconds_total{mode=\"idle\"}[1m]) * 100)", "legendFormat": "CPU {{cpu}}", "refId": "A" }
+      ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "upanel-prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "min": 0,
+          "custom": { "fillOpacity": 22, "lineWidth": 2, "showPoints": "never" }
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "id": 3,
+      "title": "Memory Allocation Breakdown",
+      "type": "timeseries",
+      "targets": [
+        { "expr": "node_memory_MemTotal_bytes - node_memory_MemAvailable_bytes", "legendFormat": "Active Used", "refId": "A" },
+        { "expr": "node_memory_Cached_bytes + node_memory_SReclaimable_bytes", "legendFormat": "Page & Slab Cache", "refId": "B" },
+        { "expr": "node_memory_Buffers_bytes", "legendFormat": "Buffers", "refId": "C" },
+        { "expr": "node_memory_MemAvailable_bytes", "legendFormat": "Available", "refId": "D" }
+      ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "upanel-prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps",
+          "custom": { "fillOpacity": 16, "lineWidth": 2, "showPoints": "never" }
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "id": 4,
+      "title": "Network Throughput per Interface",
+      "type": "timeseries",
+      "targets": [
+        { "expr": "rate(node_network_receive_bytes_total{device!~\"lo|veth.*|docker.*|br-.*\"}[1m])", "legendFormat": "{{device}} RX", "refId": "A" },
+        { "expr": "-rate(node_network_transmit_bytes_total{device!~\"lo|veth.*|docker.*|br-.*\"}[1m])", "legendFormat": "{{device}} TX", "refId": "B" }
+      ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "upanel-prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": { "fillOpacity": 12, "lineWidth": 2, "showPoints": "never" }
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 7, "w": 8, "x": 0, "y": 16 },
+      "id": 5,
+      "title": "System Load Average",
+      "type": "timeseries",
+      "targets": [
+        { "expr": "node_load1", "legendFormat": "Load 1m", "refId": "A" },
+        { "expr": "node_load5", "legendFormat": "Load 5m", "refId": "B" },
+        { "expr": "node_load15", "legendFormat": "Load 15m", "refId": "C" },
+        { "expr": "count(node_cpu_seconds_total{mode=\"idle\"})", "legendFormat": "CPU Cores", "refId": "D" }
+      ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "upanel-prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": { "fillOpacity": 12, "lineWidth": 2, "showPoints": "never" }
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 7, "w": 8, "x": 8, "y": 16 },
+      "id": 6,
+      "title": "TCP Socket States",
+      "type": "timeseries",
+      "targets": [
+        { "expr": "node_netstat_Tcp_CurrEstab", "legendFormat": "Established", "refId": "A" },
+        { "expr": "node_sockstat_TCP_tw", "legendFormat": "TIME_WAIT", "refId": "B" },
+        { "expr": "node_sockstat_TCP_inuse", "legendFormat": "In Use", "refId": "C" },
+        { "expr": "node_sockstat_TCP_alloc", "legendFormat": "Allocated", "refId": "D" }
+      ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "upanel-prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "custom": { "fillOpacity": 12, "lineWidth": 2, "showPoints": "never" }
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 7, "w": 8, "x": 16, "y": 16 },
+      "id": 7,
+      "title": "Context Switches & Interrupts",
+      "type": "timeseries",
+      "targets": [
+        { "expr": "rate(node_context_switches_total[1m])", "legendFormat": "Context Switches/s", "refId": "A" },
+        { "expr": "rate(node_intr_total[1m])", "legendFormat": "Interrupts/s", "refId": "B" }
+      ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "upanel-prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps",
+          "custom": { "fillOpacity": 15, "lineWidth": 2, "showPoints": "never" }
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 23 },
+      "id": 8,
+      "title": "Disk Block I/O Throughput",
+      "type": "timeseries",
+      "targets": [
+        { "expr": "rate(node_disk_read_bytes_total{device!~\"loop.*|ram.*\"}[1m])", "legendFormat": "{{device}} Read", "refId": "A" },
+        { "expr": "-rate(node_disk_written_bytes_total{device!~\"loop.*|ram.*\"}[1m])", "legendFormat": "{{device}} Write", "refId": "B" }
+      ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "upanel-prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "min": 0,
+          "custom": { "fillOpacity": 18, "lineWidth": 2, "showPoints": "never" }
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 23 },
+      "id": 9,
+      "title": "Filesystem Free Capacity",
+      "type": "timeseries",
+      "targets": [
+        { "expr": "node_filesystem_avail_bytes{fstype!~\"tmpfs|overlay|squashfs|nsfs|proc|sysfs\"}", "legendFormat": "{{mountpoint}} Free", "refId": "A" }
+      ]
+    }
+  ],
+  "refresh": "10s",
+  "schemaVersion": 39,
+  "tags": ["upanel", "host"],
+  "templating": { "list": [] },
+  "time": { "from": "now-1h", "to": "now" },
+  "timezone": "browser",
+  "title": "Host Telemetry",
+  "uid": "upanel-host",
+  "version": 1
+}

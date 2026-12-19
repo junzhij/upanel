@@ -82,6 +82,7 @@ class WorkerConfig:
         "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app"
     )
     portal_upstream: str = "127.0.0.1:18000"
+    grafana_upstream: str = "127.0.0.1:18300"
     linger_dir: str = "/var/lib/systemd/linger"
     protected_users: frozenset[str] = field(default_factory=lambda: frozenset({"root"}))
     cmd_runner: CommandRunner = default_cmd_runner
@@ -122,6 +123,7 @@ class WorkerConfig:
                 "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app",
             ),
             portal_upstream=os.environ.get("UPANEL_PORTAL_UPSTREAM", "127.0.0.1:18000"),
+            grafana_upstream=os.environ.get("UPANEL_GRAFANA_UPSTREAM", "127.0.0.1:18300"),
             protected_users=frozenset(protected),
         )
 

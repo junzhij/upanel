@@ -14,6 +14,37 @@ server {
     add_header X-Frame-Options "DENY" always;
     add_header Referrer-Policy "same-origin" always;
 
+    location = /_upanel_auth_verify {
+        internal;
+        proxy_pass http://127.0.0.1:18000/api/auth/nginx-verify;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+        proxy_set_header Cookie $http_cookie;
+        proxy_set_header X-Original-URI $request_uri;
+    }
+
+    location = /grafana {
+        return 302 $scheme://$host/grafana/;
+    }
+
+    location ^~ /grafana/ {
+        auth_request /_upanel_auth_verify;
+        auth_request_set $upanel_auth_user $upstream_http_x_upanel_user;
+        auth_request_set $upanel_grafana_role $upstream_http_x_upanel_grafana_role;
+        error_page 401 =302 /#/login;
+        proxy_pass http://127.0.0.1:18300;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-WEBAUTH-USER $upanel_auth_user;
+        proxy_set_header X-WEBAUTH-ROLE $upanel_grafana_role;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_read_timeout 300s;
+    }
+
     client_max_body_size 16m;
     location / {
         proxy_pass http://127.0.0.1:18000;

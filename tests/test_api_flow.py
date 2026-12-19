@@ -36,6 +36,44 @@ class MockWorker:
         self.calls.append((action, p))
         if action == "ping":
             return {"version": "0.1.0", "nginx_running": True, "agy_seed_present": True}
+        if action == "metrics.snapshot":
+            now = round(time.time(), 1)
+            return {
+                "window": p.get("window", "15m"),
+                "horizon_sec": 900,
+                "source": "grafana_api",
+                "host": {
+                    "hostname": "test-node",
+                    "arch": "aarch64",
+                    "kernel": "6.12.0",
+                    "cpu_model": "ARM Neoverse-V2",
+                    "cpu_cores": 8,
+                },
+                "current": {
+                    "ts": now,
+                    "cpu": {"total": 12.5, "user": 8.0, "system": 3.5, "iowait": 1.0, "steal": 0.0, "idle": 87.5, "cores": [10.0] * 8},
+                    "memory": {"total": 34359738368, "used": 4294967296, "available": 30064771072, "reclaimable": 6442450944, "unused": 23622320128, "buffers": 0, "cached": 6442450944, "pct": 12.5},
+                    "swap": {"total": 0, "used": 0, "free": 0, "pct": 0.0},
+                    "network": {"rx_bps": 1048576.0, "tx_bps": 524288.0, "rx_pps": 900.0, "tx_pps": 700.0, "rx_total": 1073741824, "tx_total": 536870912},
+                    "load": {"load_1": 0.25, "load_5": 0.20, "load_15": 0.15, "procs_running": 1, "procs_total": 250},
+                    "uptime_sec": 86400,
+                    "disks": {"root": {"path": "/", "total": 26843545600, "used": 6442450944, "free": 20401094656, "pct": 24.0}, "data": None},
+                    "interfaces": [{"name": "enp0s0", "virtual": False, "rx_bps": 1048576.0, "tx_bps": 524288.0, "rx_bytes": 1073741824, "tx_bytes": 536870912, "rx_packets": 1000, "tx_packets": 900}],
+                },
+                "series": {
+                    "ts": [now - 10.0, now - 5.0, now],
+                    "cpu_total": [10.0, 11.2, 12.5],
+                    "cpu_user": [6.5, 7.2, 8.0],
+                    "cpu_system": [2.5, 3.0, 3.5],
+                    "cpu_iowait": [1.0, 1.0, 1.0],
+                    "mem_used": [4000000000, 4100000000, 4294967296],
+                    "mem_cache": [6000000000, 6200000000, 6442450944],
+                    "mem_pct": [11.6, 11.9, 12.5],
+                    "net_rx_bps": [512000.0, 768000.0, 1048576.0],
+                    "net_tx_bps": [256000.0, 384000.0, 524288.0],
+                    "load_1": [0.2, 0.22, 0.25],
+                },
+            }
         if action == "user.create":
             return {"username": p["username"], "uid": 2001, "gid": 2001, "home_dir": p["home_dir"]}
         if action == "user.suspend":
@@ -990,3 +1028,66 @@ def test_agy_version_management_and_rollout_flow(env):
     # Admin deletes non-default cached version 1.5.32 (while deleting active default 1.5.31 fails)
     assert admin.delete("/api/admin/agy/versions/1.5.31", headers=ah).status_code == 400
     assert admin.delete("/api/admin/agy/versions/1.5.32", headers=ah).status_code == 200
+
+
+def test_telemetry_dashboard_and_grafana_api_flow(env):
+    app, _worker, _settings = env
+    anon = TestClient(app)
+    assert anon.get("/api/telemetry").status_code == 401
+    assert anon.get("/api/auth/nginx-verify").status_code == 401
+
+    admin, ah = _login(app, "opsadmin", "AdminPass123!")
+
+    # Nginx auth_request SSO headers for Admin vs Viewer
+    v_adm = admin.get("/api/auth/nginx-verify")
+    assert v_adm.status_code == 204
+    assert v_adm.headers["x-upanel-user"] == "opsadmin"
+    assert v_adm.headers["x-upanel-grafana-role"] == "Admin"
+
+    cr = admin.post("/api/admin/users", headers=ah, json={"username": "alice"}).json()
+    alice = TestClient(app)
+    alice.post(
+        "/api/auth/activate",
+        json={"token": cr["activation_token"], "password": "AlicePassword99!"},
+    )
+    v_usr = alice.get("/api/auth/nginx-verify")
+    assert v_usr.status_code == 204
+    assert v_usr.headers["x-upanel-user"] == "alice"
+    assert v_usr.headers["x-upanel-grafana-role"] == "Viewer"
+
+    # Dashboard telemetry endpoint
+    tele = alice.get("/api/telemetry?window=15m")
+    assert tele.status_code == 200, tele.text
+    body = tele.json()
+    assert body["more_data_url"] == "/grafana/d/upanel-host/host-telemetry"
+    assert body["current"]["cpu"]["total"] == 12.5
+    assert len(body["series"]["ts"]) == 3
+
+    # Built-in Grafana / Prometheus external API with Bearer token & rotation
+    assert anon.get("/api/grafana").status_code == 401
+    assert anon.get("/api/grafana/metrics").status_code == 401
+
+    gf_cfg = admin.get("/api/admin/grafana").json()
+    tok1 = gf_cfg["export_token"]
+    bh = {"Authorization": f"Bearer {tok1}"}
+
+    assert anon.get("/api/grafana", headers=bh).status_code == 200
+    targets = anon.post("/api/grafana/search", headers=bh).json()
+    assert "cpu.total" in targets and "network.rx_bps" in targets
+
+    qres = anon.post(
+        "/api/grafana/query",
+        headers=bh,
+        json={"targets": [{"target": "cpu.total"}, {"target": "network.rx_bps"}]},
+    )
+    assert qres.status_code == 200
+    assert len(qres.json()[0]["datapoints"]) == 3
+
+    prom = anon.get("/api/grafana/metrics", headers=bh)
+    assert prom.status_code == 200
+    assert "upanel_cpu_usage_percent 12.50" in prom.text
+
+    rot = admin.post("/api/admin/grafana/rotate-token", headers=ah).json()
+    assert rot["export_token"] != tok1
+    assert anon.get("/api/grafana", headers=bh).status_code == 401
+    assert anon.get("/api/grafana", headers={"Authorization": f"Bearer {rot['export_token']}"}).status_code == 200

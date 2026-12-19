@@ -34,3 +34,61 @@ services:
       - /etc/upanel/certs:/etc/upanel/certs:ro
       - /etc/letsencrypt:/etc/letsencrypt:ro
       - /var/www/certbot:/var/www/certbot:ro
+
+  upanel-node-exporter:
+    image: prom/node-exporter:v1.9.0
+    container_name: upanel-node-exporter
+    restart: unless-stopped
+    network_mode: host
+    pid: host
+    command:
+      - "--path.rootfs=/host"
+      - "--web.listen-address=127.0.0.1:18100"
+    volumes:
+      - /:/host:ro,rslave
+    security_opt:
+      - no-new-privileges:true
+
+  upanel-prometheus:
+    image: prom/prometheus:v3.2.1
+    container_name: upanel-prometheus
+    restart: unless-stopped
+    network_mode: host
+    user: "${UPANEL_UID:-990}:${UPANEL_GID:-990}"
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=15d"
+      - "--web.listen-address=127.0.0.1:18090"
+    volumes:
+      - ./deploy/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - /var/lib/upanel/prometheus:/prometheus
+    security_opt:
+      - no-new-privileges:true
+
+  upanel-grafana:
+    image: grafana/grafana-oss:11.5.2
+    container_name: upanel-grafana
+    restart: unless-stopped
+    network_mode: host
+    user: "${UPANEL_UID:-990}:${UPANEL_GID:-990}"
+    environment:
+      GF_SERVER_HTTP_ADDR: "127.0.0.1"
+      GF_SERVER_HTTP_PORT: "18300"
+      GF_SERVER_ROOT_URL: "%(protocol)s://%(domain)s/grafana/"
+      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
+      GF_AUTH_PROXY_ENABLED: "true"
+      GF_AUTH_PROXY_HEADER_NAME: "X-WEBAUTH-USER"
+      GF_AUTH_PROXY_HEADER_PROPERTY: "username"
+      GF_AUTH_PROXY_AUTO_SIGN_UP: "true"
+      GF_AUTH_PROXY_HEADERS: "Role:X-WEBAUTH-ROLE"
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_USERS_DEFAULT_THEME: "light"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    volumes:
+      - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
+      - /var/lib/upanel/grafana:/var/lib/grafana
+    security_opt:
+      - no-new-privileges:true

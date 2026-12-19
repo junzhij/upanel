@@ -107,6 +107,8 @@ mkdir -p \
     /etc/upanel/nginx/conf.d \
     /etc/upanel/certs \
     /var/lib/upanel \
+    /var/lib/upanel/prometheus \
+    /var/lib/upanel/grafana \
     /var/www/certbot \
     /run/upanel \
     "${UPANEL_BASE_HOME}" \
@@ -116,8 +118,8 @@ mkdir -p \
 chmod 0750 /etc/upanel
 chmod 0755 /etc/upanel/nginx /etc/upanel/nginx/conf.d /etc/upanel/certs /var/www/certbot "${UPANEL_BASE_HOME}" /etc/ssh/authorized_keys.d
 chmod 0700 /mnt/data/upanel-archives
-chown "${UPANEL_UID}:${UPANEL_GID}" /var/lib/upanel
-chmod 0750 /var/lib/upanel
+chown -R "${UPANEL_UID}:${UPANEL_GID}" /var/lib/upanel
+chmod 0750 /var/lib/upanel /var/lib/upanel/prometheus /var/lib/upanel/grafana
 chown "root:${UPANEL_GID}" /run/upanel
 chmod 0750 /run/upanel
 

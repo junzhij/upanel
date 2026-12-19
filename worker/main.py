@@ -26,6 +26,7 @@ from worker.config import WorkerConfig
 from worker import (
     handlers_agy,
     handlers_docker,
+    handlers_metrics,
     handlers_nginx,
     handlers_ssh,
     handlers_user,
@@ -94,6 +95,12 @@ def dispatch_request(cfg: WorkerConfig, req: dict[str, Any]) -> dict[str, Any]:
         result: Any
         if action == "ping":
             result = _handle_ping(cfg)
+        elif action == "metrics.snapshot":
+            result = handlers_metrics.get_metrics_snapshot(
+                cfg,
+                window=params.get("window", "15m"),
+                max_points=params.get("max_points", 180),
+            )
         elif action == "user.create":
             result = handlers_user.create_user(cfg, params.get("username"), params.get("home_dir"))
         elif action == "user.inspect_existing":
@@ -331,6 +338,7 @@ def serve(cfg: WorkerConfig) -> None:
 
     signal.signal(signal.SIGTERM, _stop)
     signal.signal(signal.SIGINT, _stop)
+    handlers_metrics.start_background_sampler(cfg)
     LOG.info("upanel-worker %s listening on %s", VERSION, cfg.socket_path)
     try:
         server.serve_forever(poll_interval=0.5)

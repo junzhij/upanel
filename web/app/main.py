@@ -21,6 +21,7 @@ from web.app.routers import (
     auth,
     docker_ops,
     jobs,
+    metrics,
     routes,
     ssh_keys,
 )
@@ -68,6 +69,7 @@ def create_app(
     app.include_router(docker_ops.router)
     app.include_router(agy_ops.router)
     app.include_router(jobs.router)
+    app.include_router(metrics.router)
 
     if os.path.isdir(STATIC_DIR):
         app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")

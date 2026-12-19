@@ -15,6 +15,7 @@ MAX_FRAME_BYTES = 1_048_576  # 1 MiB
 ALLOWED_ACTIONS = frozenset(
     {
         "ping",
+        "metrics.snapshot",
         "user.create",
         "user.inspect_existing",
         "user.suspend",

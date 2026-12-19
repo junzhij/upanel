@@ -5,6 +5,7 @@ const state = {
   sshHost: "",
   baseDomain: "",
   section: "overview", // overview | telemetry | ssh | routes | docker | agy | admin-users | admin-domains | admin-settings
+  sidebarPinned: localStorage.getItem("upanel_sidebar_pinned") !== "false",
   telemetryWindow: "15m",
   telemetryLive: true,
   telemetryTimer: null,
@@ -35,6 +36,9 @@ const ICONS = {
   theme: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>`,
   lock: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>`,
   logout: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>`,
+  pin: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>`,
+  pinFilled: `<svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>`,
+  menu: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>`,
 };
 
 function esc(val) {
@@ -225,8 +229,14 @@ function closeModal() {
 }
 
 window.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && !modalRoot.classList.contains("hidden") && state.modalBackdropClose) {
+  if (e.key !== "Escape") return;
+  if (!modalRoot.classList.contains("hidden") && state.modalBackdropClose) {
     closeModal();
+    return;
+  }
+  const shell = document.getElementById("bento-shell");
+  if (shell) {
+    shell.classList.remove("sb-mobile-open", "sb-float-open");
   }
 });
 
@@ -635,7 +645,7 @@ function renderLogin() {
       <form class="auth-card" id="login-form">
         <div class="brand" style="margin-bottom:18px">
           <span class="brand-mark">U</span>
-          <span>upanel</span>
+          <span>Upanel</span>
         </div>
         <h1>登录工作台</h1>
         <p class="sub">管理 SSH 密钥、反向代理、容器与开发工具。</p>
@@ -700,7 +710,7 @@ async function renderActivate(token) {
       <form class="auth-card" id="act-form">
         <div class="brand" style="margin-bottom:18px">
           <span class="brand-mark">U</span>
-          <span>upanel</span>
+          <span>Upanel</span>
         </div>
         <h1>${isReset ? "重置密码" : "激活账号"}</h1>
         <p class="sub">账号：<span class="mono">${esc(info.username)}</span></p>
@@ -772,6 +782,28 @@ function applySession(data) {
   state.targetProfile = data.user;
 }
 
+function syncSidebarActive() {
+  document.querySelectorAll("#app-sidebar [data-nav]").forEach((btn) => {
+    btn.classList.toggle("active", btn.getAttribute("data-nav") === state.section);
+  });
+}
+
+async function navigateTo(nextSection) {
+  const needsShellRebuild = Boolean(nextSection.startsWith("admin-") && state.impersonate);
+  if (nextSection.startsWith("admin-")) {
+    state.impersonate = null;
+  }
+  state.section = nextSection;
+  const shell = document.getElementById("bento-shell");
+  if (!shell || needsShellRebuild) {
+    await renderShell();
+    return;
+  }
+  shell.classList.remove("sb-mobile-open");
+  syncSidebarActive();
+  await renderSection();
+}
+
 async function renderShell() {
   stopTelemetryPoller();
   if (!state.me) {
@@ -794,6 +826,7 @@ async function renderShell() {
 
   const activeUser = state.targetProfile || state.me;
   const portRangeText = activeUser.port_start ? `${activeUser.port_start}–${activeUser.port_end}` : "未分配";
+  const pinned = state.sidebarPinned;
 
   const banner = state.impersonate
     ? `
@@ -803,96 +836,81 @@ async function renderShell() {
       </div>`
     : "";
 
+  const renderNavBtn = ([id, label]) =>
+    `<button class="nav-btn ${state.section === id ? "active" : ""}" data-nav="${id}" title="${esc(label)}">${ICONS[id] || ""}<span class="sb-fade">${label}</span></button>`;
+
   appEl.innerHTML = `
-    <div class="bento-shell">
-      <aside class="icon-rail" aria-label="快捷导览">
-        <div class="rail-stack">
-          <div class="brand-mark" style="margin-bottom:10px" title="upanel ${esc(state.portalFqdn)}">U</div>
-          ${userNav
-            .map(
-              ([id, label]) =>
-                `<button class="rail-btn ${state.section === id ? "active" : ""}" data-nav="${id}" title="${esc(label)}">${ICONS[id] || ""}</button>`
-            )
-            .join("")}
+    <div class="bento-shell ${pinned ? "sb-pinned" : "sb-floating"}" id="bento-shell">
+      <div class="sidebar-backdrop" id="sb-backdrop"></div>
+      <div class="sidebar-slot" aria-hidden="true"></div>
+
+      <aside class="app-sidebar" id="app-sidebar" aria-label="主导航">
+        <div class="sb-header">
+          <div class="sb-brand" id="sb-brand" title="Upanel">
+            <span class="brand-mark">U</span>
+            <div class="sb-fade sb-brand-text">
+              <span class="sb-brand-name">Upanel</span>
+              <span class="sb-brand-host truncate">${esc(state.portalFqdn || state.sshHost || "工作台")}</span>
+            </div>
+          </div>
+          <button
+            class="sb-icon-btn sb-pin-btn sb-fade"
+            id="sb-pin-btn"
+            title="${pinned ? "取消固定（改为浮动边栏）" : "固定边栏"}"
+            aria-label="${pinned ? "取消固定边栏" : "固定边栏"}"
+            aria-pressed="${pinned ? "true" : "false"}"
+          >
+            ${pinned ? ICONS.pinFilled : ICONS.pin}
+          </button>
+        </div>
+
+        <div class="sb-profile">
+          <span class="avatar-squircle" title="${esc(activeUser.username)}">${esc((activeUser.username || "u").slice(0, 1))}</span>
+          <div class="sb-fade sb-profile-meta">
+            <div class="sb-profile-top">
+              <span class="mono sb-profile-name truncate">${esc(activeUser.username)}</span>
+              ${roleBadge(activeUser.role)}
+            </div>
+            <div class="sb-profile-sub mono tabular">端口 ${esc(portRangeText)}</div>
+          </div>
+        </div>
+
+        <nav class="sb-nav">
+          <div class="nav-group-label"><span class="sb-fade">${state.impersonate ? `代管 · ${esc(state.impersonate)}` : "工作台"}</span></div>
+          ${userNav.map(renderNavBtn).join("")}
           ${
             isAdmin()
-              ? `<div class="rail-divider"></div>
-                 ${adminNav
-                   .map(
-                     ([id, label]) =>
-                       `<button class="rail-btn ${state.section === id ? "active" : ""}" data-nav="${id}" title="${esc(label)}">${ICONS[id] || ""}</button>`
-                   )
-                   .join("")}`
+              ? `<div class="nav-group-label"><span class="sb-fade">管理控制台</span></div>
+                 ${adminNav.map(renderNavBtn).join("")}`
               : ""
           }
-        </div>
-        <div class="rail-stack">
-          <button class="rail-btn" id="rail-refresh" title="刷新当前页面">${ICONS.refresh}</button>
-          <button class="rail-btn" id="rail-theme" title="切换明暗主题">${ICONS.theme}</button>
-          <button class="rail-btn" id="rail-chpw" title="修改密码">${ICONS.lock}</button>
-          <button class="rail-btn" id="rail-logout" title="退出登录">${ICONS.logout}</button>
+        </nav>
+
+        <div class="sb-footer">
+          <button class="sb-util-btn" id="sb-refresh" title="刷新当前页面" aria-label="刷新当前页面">${ICONS.refresh}</button>
+          <button class="sb-util-btn" id="sb-theme" title="切换明暗主题" aria-label="切换明暗主题">${ICONS.theme}</button>
+          <button class="sb-util-btn" id="sb-chpw" title="修改密码" aria-label="修改密码">${ICONS.lock}</button>
+          <button class="sb-util-btn danger" id="sb-logout" title="退出登录" aria-label="退出登录">${ICONS.logout}</button>
         </div>
       </aside>
 
       <div class="shell-content">
         <header class="mobile-topbar">
-          <div class="brand">
-            <span class="brand-mark" style="width:30px;height:30px;border-radius:9px;font-size:13px">U</span>
-            <span>upanel</span>
+          <div class="row" style="gap:10px">
+            <button class="sb-icon-btn" id="m-menu" aria-label="打开导航菜单">${ICONS.menu}</button>
+            <div class="brand">
+              <span class="brand-mark" style="width:30px;height:30px;border-radius:9px;font-size:13px">U</span>
+              <span>Upanel</span>
+            </div>
           </div>
-          <div class="row">
-            <button class="btn btn-sm" id="m-theme">主题</button>
-            <button class="btn btn-sm" id="m-chpw">密码</button>
-            <button class="btn btn-sm" id="m-logout">退出</button>
+          <div class="row" style="gap:4px">
+            <button class="sb-icon-btn" id="m-refresh" title="刷新">${ICONS.refresh}</button>
+            <button class="sb-icon-btn" id="m-theme" title="切换主题">${ICONS.theme}</button>
+            <button class="sb-icon-btn" id="m-logout" title="退出登录">${ICONS.logout}</button>
           </div>
         </header>
         ${banner}
-        <div class="layout">
-          <nav class="sidebar">
-            <div class="sidebar-profile">
-              <div class="sidebar-user-row">
-                <div class="row" style="gap:9px">
-                  <span class="avatar-squircle">${esc((activeUser.username || "u").slice(0, 1))}</span>
-                  <div>
-                    <div class="mono" style="font-weight:700;font-size:13.5px">${esc(activeUser.username)}</div>
-                    <div class="small muted">${esc(state.portalFqdn || state.sshHost || "工作台")}</div>
-                  </div>
-                </div>
-                ${roleBadge(activeUser.role)}
-              </div>
-              <div class="sidebar-kv" style="margin-top:4px">
-                <span>端口段</span>
-                <strong class="mono tabular">${esc(portRangeText)}</strong>
-              </div>
-            </div>
-
-            <div class="nav-group-label">${state.impersonate ? `代管 · ${esc(state.impersonate)}` : "工作台"}</div>
-            ${userNav
-              .map(
-                ([id, label]) =>
-                  `<button class="nav-btn ${state.section === id ? "active" : ""}" data-nav="${id}">${ICONS[id] || ""}<span>${label}</span></button>`
-              )
-              .join("")}
-            ${
-              isAdmin()
-                ? `
-              <div class="nav-group-label">管理控制台</div>
-              ${adminNav
-                .map(
-                  ([id, label]) =>
-                    `<button class="nav-btn ${state.section === id ? "active" : ""}" data-nav="${id}">${ICONS[id] || ""}<span>${label}</span></button>`
-                )
-                .join("")}`
-                : ""
-            }
-
-            <div class="sidebar-footer">
-              <button class="btn btn-xs btn-ghost" id="sb-theme">切换主题</button>
-              <button class="btn btn-xs btn-ghost" id="sb-chpw">改密</button>
-              <button class="btn btn-xs btn-ghost" id="sb-logout" style="color:var(--danger)">退出</button>
-            </div>
-          </nav>
-
+        <div class="main-wrap">
           <main class="main-col" id="main-col">
             <div class="card muted"><div class="row"><div class="spinner"></div><span>加载中…</span></div></div>
           </main>
@@ -900,6 +918,68 @@ async function renderShell() {
       </div>
     </div>
   `;
+
+  const shell = document.getElementById("bento-shell");
+  const sidebar = document.getElementById("app-sidebar");
+  const pinBtn = document.getElementById("sb-pin-btn");
+  let suppressHoverUntil = 0;
+
+  const isMobile = () => window.matchMedia("(max-width: 900px)").matches;
+
+  const syncPinUi = () => {
+    const p = state.sidebarPinned;
+    shell.classList.toggle("sb-pinned", p);
+    shell.classList.toggle("sb-floating", !p);
+    pinBtn.innerHTML = p ? ICONS.pinFilled : ICONS.pin;
+    pinBtn.title = p ? "取消固定（改为浮动边栏）" : "固定边栏";
+    pinBtn.setAttribute("aria-label", p ? "取消固定边栏" : "固定边栏");
+    pinBtn.setAttribute("aria-pressed", p ? "true" : "false");
+  };
+
+  pinBtn.onclick = () => {
+    state.sidebarPinned = !state.sidebarPinned;
+    localStorage.setItem("upanel_sidebar_pinned", state.sidebarPinned ? "true" : "false");
+    if (!state.sidebarPinned) {
+      suppressHoverUntil = Date.now() + 280;
+      shell.classList.remove("sb-float-open");
+      pinBtn.blur();
+    } else {
+      shell.classList.remove("sb-float-open");
+    }
+    syncPinUi();
+  };
+
+  sidebar.onmouseenter = () => {
+    if (!state.sidebarPinned && !isMobile() && Date.now() >= suppressHoverUntil) {
+      shell.classList.add("sb-float-open");
+    }
+  };
+  sidebar.onmouseleave = () => {
+    if (!state.sidebarPinned && !isMobile()) {
+      shell.classList.remove("sb-float-open");
+    }
+  };
+  sidebar.addEventListener("focusin", () => {
+    if (!state.sidebarPinned && !isMobile() && Date.now() >= suppressHoverUntil) {
+      shell.classList.add("sb-float-open");
+    }
+  });
+  sidebar.addEventListener("focusout", (e) => {
+    if (!state.sidebarPinned && !isMobile() && !sidebar.contains(e.relatedTarget)) {
+      shell.classList.remove("sb-float-open");
+    }
+  });
+
+  document.getElementById("sb-brand").onclick = async () => {
+    if (!state.sidebarPinned && !isMobile() && !shell.classList.contains("sb-float-open")) {
+      shell.classList.add("sb-float-open");
+      return;
+    }
+    await navigateTo("overview");
+  };
+
+  document.getElementById("m-menu").onclick = () => shell.classList.toggle("sb-mobile-open");
+  document.getElementById("sb-backdrop").onclick = () => shell.classList.remove("sb-mobile-open");
 
   const doLogout = async () => {
     stopTelemetryPoller();
@@ -913,20 +993,22 @@ async function renderShell() {
     renderLogin();
   };
 
-  ["rail-theme", "m-theme", "sb-theme"].forEach((id) => {
+  ["sb-theme", "m-theme"].forEach((id) => {
     const el = document.getElementById(id);
     if (el) el.onclick = toggleTheme;
   });
-  ["rail-chpw", "m-chpw", "sb-chpw"].forEach((id) => {
+  ["sb-refresh", "m-refresh"].forEach((id) => {
     const el = document.getElementById(id);
-    if (el) el.onclick = openChangePasswordModal;
+    if (el) el.onclick = () => renderSection();
   });
-  ["rail-logout", "m-logout", "sb-logout"].forEach((id) => {
+  document.getElementById("sb-chpw").onclick = () => {
+    shell.classList.remove("sb-mobile-open");
+    openChangePasswordModal();
+  };
+  ["sb-logout", "m-logout"].forEach((id) => {
     const el = document.getElementById(id);
     if (el) el.onclick = doLogout;
   });
-  const refBtn = document.getElementById("rail-refresh");
-  if (refBtn) refBtn.onclick = () => renderSection();
 
   const exitBtn = document.getElementById("exit-impersonate");
   if (exitBtn) {
@@ -937,14 +1019,9 @@ async function renderShell() {
     };
   }
 
-  document.querySelectorAll("[data-nav]").forEach((btn) => {
+  sidebar.querySelectorAll("[data-nav]").forEach((btn) => {
     btn.onclick = async () => {
-      const next = btn.getAttribute("data-nav");
-      if (next.startsWith("admin-")) {
-        state.impersonate = null;
-      }
-      state.section = next;
-      await renderShell();
+      await navigateTo(btn.getAttribute("data-nav"));
     };
   });
 
@@ -1206,10 +1283,7 @@ async function viewOverview(main) {
   document.getElementById("copy-ssh").onclick = () => copyText(sshCmd);
   document.getElementById("ov-ssh-cfg").onclick = () => openSshConfigModal({ username: u.username });
   main.querySelectorAll("[data-goto]").forEach((b) => {
-    b.onclick = async () => {
-      state.section = b.dataset.goto;
-      await renderShell();
-    };
+    b.onclick = () => navigateTo(b.dataset.goto);
   });
 }
 

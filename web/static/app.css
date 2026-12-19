@@ -304,12 +304,12 @@ a:hover { text-decoration: underline; }
 }
 
 .sb-header {
-  height: 44px;
+  height: 40px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 10px;
+  margin-bottom: 6px;
   flex-shrink: 0;
 }
 
@@ -369,7 +369,20 @@ a:hover { text-decoration: underline; }
   color: var(--text);
 }
 
+.sb-pin-btn {
+  border-color: var(--border);
+  background: var(--surface-2);
+  color: var(--text-secondary);
+}
+
+.sb-pin-btn:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: var(--primary-soft);
+}
+
 .bento-shell.sb-pinned .sb-pin-btn {
+  border-color: transparent;
   background: var(--primary-soft);
   color: var(--primary);
 }
@@ -379,76 +392,27 @@ a:hover { text-decoration: underline; }
   color: var(--primary-fg);
 }
 
-.sb-profile {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 4px 12px;
-  margin-bottom: 6px;
-  border-top: 1px solid var(--border);
-  border-bottom: 1px solid var(--border);
-  flex-shrink: 0;
-  min-height: 60px;
-}
-
-.avatar-squircle {
-  width: 36px;
-  height: 36px;
-  border-radius: 10px;
-  background: var(--primary-soft);
-  color: var(--primary);
-  font-weight: 700;
-  font-size: 14px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  text-transform: uppercase;
-}
-
-.sb-profile-meta {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.sb-profile-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  min-width: 0;
-}
-
-.sb-profile-name {
-  font-weight: 700;
-  font-size: 13px;
-  color: var(--text);
-}
-
-.sb-profile-sub {
-  font-size: 11px;
-  color: var(--muted);
-  white-space: nowrap;
-}
-
 .sb-nav {
   flex: 1;
   min-height: 0;
+  margin: 0 -12px;
+  padding: 2px 12px;
   overflow-y: auto;
   overflow-x: hidden;
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  padding: 2px 0;
-  scrollbar-width: thin;
+  gap: 2px;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.sb-nav::-webkit-scrollbar {
+  display: none;
 }
 
 .nav-group-label {
   position: relative;
-  height: 26px;
+  height: 22px;
   display: flex;
   align-items: center;
   font-size: 11px;
@@ -456,9 +420,17 @@ a:hover { text-decoration: underline; }
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--muted);
-  padding: 6px 12px 2px;
+  padding: 4px 12px 0;
   white-space: nowrap;
   flex-shrink: 0;
+}
+
+.nav-group-label + .nav-btn {
+  margin-top: 2px;
+}
+
+.nav-btn + .nav-group-label {
+  margin-top: 6px;
 }
 
 .bento-shell.sb-floating:not(.sb-float-open) .nav-group-label::after {
@@ -477,13 +449,14 @@ a:hover { text-decoration: underline; }
 
 .nav-btn {
   appearance: none;
-  border: 1px solid transparent;
+  border: none;
   background: transparent;
   color: var(--text-secondary);
   text-align: left;
-  height: 40px;
+  width: 100%;
+  height: 36px;
   padding: 0 12px;
-  border-radius: 11px;
+  border-radius: 10px;
   cursor: pointer;
   font-size: 13.5px;
   font-weight: 500;
@@ -523,26 +496,33 @@ a:hover { text-decoration: underline; }
   top: 50%;
   transform: translateY(-50%);
   width: 3.5px;
-  height: 20px;
+  height: 18px;
   border-radius: 0 4px 4px 0;
   background: var(--primary);
 }
 
-.sb-footer {
-  margin-top: 8px;
-  padding-top: 10px;
+.sb-bottom {
+  margin-top: 6px;
+  padding-top: 8px;
   border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.sb-footer {
   display: flex;
   flex-direction: row;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 4px;
   flex-shrink: 0;
 }
 
 .bento-shell.sb-floating:not(.sb-float-open) .sb-footer {
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
 }
 
 .sb-util-btn {
@@ -550,15 +530,20 @@ a:hover { text-decoration: underline; }
   border: none;
   background: transparent;
   color: var(--muted);
-  height: 36px;
+  height: 32px;
   width: 100%;
   max-width: 52px;
-  border-radius: 10px;
+  border-radius: 9px;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   transition: background 0.14s ease, color 0.14s ease;
+}
+
+.bento-shell.sb-floating:not(.sb-float-open) .sb-util-btn {
+  width: 36px;
+  height: 29px;
 }
 
 .sb-util-btn svg {
@@ -574,6 +559,68 @@ a:hover { text-decoration: underline; }
 .sb-util-btn.danger:hover {
   background: var(--danger-soft);
   color: var(--danger);
+}
+
+.sb-profile {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 4px 2px;
+  border-top: 1px solid var(--border);
+  flex-shrink: 0;
+  min-height: 44px;
+}
+
+.avatar-squircle {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-weight: 700;
+  font-size: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  text-transform: uppercase;
+}
+
+.sb-profile-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sb-profile-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sb-profile-name {
+  font-weight: 700;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.sb-profile-sub {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+@media (max-height: 700px) and (min-width: 901px) {
+  .app-sidebar { padding: 10px 12px; }
+  .sb-header { height: 36px; margin-bottom: 4px; }
+  .nav-group-label { height: 18px; }
+  .nav-btn { height: 33px; }
+  .nav-btn + .nav-group-label { margin-top: 4px; }
+  .bento-shell.sb-floating:not(.sb-float-open) .sb-util-btn { height: 26px; }
 }
 
 .shell-content {
@@ -645,6 +692,11 @@ a:hover { text-decoration: underline; }
 
   .bento-shell.sb-floating:not(.sb-float-open) .sb-footer {
     flex-direction: row;
+  }
+
+  .bento-shell.sb-floating:not(.sb-float-open) .sb-util-btn {
+    width: 100%;
+    height: 34px;
   }
 
   .bento-shell.sb-mobile-open .app-sidebar {

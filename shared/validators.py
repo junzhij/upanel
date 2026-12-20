@@ -86,12 +86,51 @@ ALLOWED_CONTAINER_OPS = frozenset({"start", "stop", "restart", "remove"})
 ALLOWED_RESTART_POLICIES = frozenset({"no", "always", "unless-stopped", "on-failure"})
 ALLOWED_TLS_MODES = frozenset({"cf_origin", "http_only"})
 ALLOWED_KEYGEN_TYPES = frozenset({"ed25519", "rsa", "ecdsa"})
+ALLOWED_SYSTEMD_SCOPES = frozenset({"user", "system"})
+ALLOWED_SYSTEMD_OPS = frozenset(
+    {
+        "start",
+        "stop",
+        "restart",
+        "reload",
+        "enable",
+        "disable",
+        "reset-failed",
+        "daemon-reload",
+    }
+)
+ALLOWED_JOURNAL_PRIORITIES = frozenset(
+    {
+        "",
+        "0",
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "6",
+        "7",
+        "emerg",
+        "alert",
+        "crit",
+        "err",
+        "warning",
+        "notice",
+        "info",
+        "debug",
+    }
+)
 SSH_HOST_ALIAS_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 DOCKER_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$")
 DOCKER_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 DOCKER_IMAGE_REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/@:-]{0,254}$")
 ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
 AGY_VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9._-]+)?$")
+SCREEN_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+SCREEN_SESSION_ID_RE = re.compile(r"^(?:[0-9]{1,9}\.)?[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+SYSTEMD_UNIT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.@:-]{0,127}$")
+JOURNAL_SINCE_RE = re.compile(r"^[A-Za-z0-9 :._+-]{1,64}$")
+MAX_UNIT_FILE_BYTES = 65_536
 
 
 class ValidationError(ValueError):
@@ -627,3 +666,167 @@ def is_subdomain_or_equal(candidate: str, base: str) -> bool:
     c = candidate.lower().rstrip(".")
     b = base.lower().rstrip(".")
     return c == b or c.endswith("." + b)
+
+
+def validate_screen_name(value: Any) -> str:
+    if not isinstance(value, str):
+        raise ValidationError("Screen session name must be a string")
+    cleaned = value.strip()
+    if not SCREEN_NAME_RE.fullmatch(cleaned) or cleaned in (".", ".."):
+        raise ValidationError(
+            "会话名称需为 1-64 位字母/数字开头，仅支持字母、数字、'.'、'_'、'-'"
+        )
+    return cleaned
+
+
+def validate_screen_session_id(value: Any) -> str:
+    if not isinstance(value, str):
+        raise ValidationError("Screen session id must be a string")
+    cleaned = value.strip()
+    if not SCREEN_SESSION_ID_RE.fullmatch(cleaned) or ".." in cleaned:
+        raise ValidationError("Invalid screen session identifier")
+    return cleaned
+
+
+def validate_screen_cwd(value: Any, *, home_dir: str) -> str:
+    norm_home = os.path.normpath(home_dir)
+    if not os.path.isabs(norm_home):
+        raise ValidationError("Invalid user home_dir")
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return norm_home
+    if not isinstance(value, str):
+        raise ValidationError("Working directory must be a string")
+    raw = value.strip()
+    if len(raw) > 512 or any(ord(ch) < 32 for ch in raw):
+        raise ValidationError("Working directory contains invalid characters or is too long")
+    if raw == "~":
+        return norm_home
+    if raw.startswith("~/"):
+        return os.path.normpath(os.path.join(norm_home, raw[2:]))
+    if os.path.isabs(raw):
+        return os.path.normpath(raw)
+    return os.path.normpath(os.path.join(norm_home, raw))
+
+
+def validate_screen_command(value: Any) -> str:
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise ValidationError("Initial command must be a string")
+    cleaned = value.strip()
+    if len(cleaned) > 4096:
+        raise ValidationError("Initial command is too long (max 4096 chars)")
+    if any(ch in cleaned for ch in ("\x00", "\r", "\n")):
+        raise ValidationError("Initial command must be a single line without NUL bytes")
+    return cleaned
+
+
+def validate_screen_send_text(value: Any) -> str:
+    if not isinstance(value, str):
+        raise ValidationError("Text to send must be a string")
+    if len(value) > 4096:
+        raise ValidationError("Input text too long (max 4096 chars)")
+    if "\x00" in value:
+        raise ValidationError("Input text cannot contain NUL bytes")
+    return value
+
+
+def validate_terminal_size(cols: Any, rows: Any) -> tuple[int, int]:
+    if isinstance(cols, bool) or isinstance(rows, bool):
+        raise ValidationError("Terminal dimensions must be integers")
+    try:
+        c = int(cols)
+        r = int(rows)
+    except (TypeError, ValueError) as exc:
+        raise ValidationError("Terminal dimensions must be integers") from exc
+    if not (20 <= c <= 400) or not (5 <= r <= 200):
+        raise ValidationError("Terminal dimensions out of range (cols 20-400, rows 5-200)")
+    return c, r
+
+
+def validate_systemd_scope(value: Any) -> str:
+    if not isinstance(value, str) or value.strip() not in ALLOWED_SYSTEMD_SCOPES:
+        raise ValidationError("Systemd scope must be 'user' or 'system'")
+    return value.strip()
+
+
+def validate_systemd_unit(
+    value: Any, *, require_service: bool = True, allow_template: bool = False
+) -> str:
+    if not isinstance(value, str):
+        raise ValidationError("Unit name must be a string")
+    cleaned = value.strip()
+    if not cleaned:
+        raise ValidationError("Unit name is required")
+    if require_service and "." not in cleaned:
+        cleaned = f"{cleaned}.service"
+    if (
+        not SYSTEMD_UNIT_RE.fullmatch(cleaned)
+        or ".." in cleaned
+        or "/" in cleaned
+        or "\\" in cleaned
+    ):
+        raise ValidationError(
+            "服务名称格式无效（仅支持字母、数字及 . _ @ : -，需以字母或数字开头）"
+        )
+    if require_service and not cleaned.endswith(".service"):
+        raise ValidationError("仅支持 .service 类型的 systemd 服务单元")
+    if not allow_template and cleaned.endswith("@.service"):
+        raise ValidationError("不支持直接操作模板单元 (@.service)，请指定实例名")
+    return cleaned
+
+
+def validate_systemd_op(value: Any) -> str:
+    if not isinstance(value, str) or value.strip() not in ALLOWED_SYSTEMD_OPS:
+        raise ValidationError(f"Unsupported systemd operation: {value!r}")
+    return value.strip()
+
+
+def validate_systemd_unit_content(value: Any) -> str:
+    if not isinstance(value, str):
+        raise ValidationError("Unit file content must be a string")
+    encoded = value.encode("utf-8")
+    if not value.strip():
+        raise ValidationError("服务单元文件内容不能为空")
+    if len(encoded) > MAX_UNIT_FILE_BYTES:
+        raise ValidationError(f"服务单元文件过大（上限 {MAX_UNIT_FILE_BYTES} 字节）")
+    if "\x00" in value:
+        raise ValidationError("服务单元文件不能包含 NUL 字节")
+    lines = [ln.strip() for ln in value.splitlines()]
+    if "[Service]" not in lines and "[Unit]" not in lines:
+        raise ValidationError("服务单元文件须包含有效的 [Unit] 或 [Service] 段")
+    return value.replace("\r\n", "\n").rstrip("\n") + "\n"
+
+
+def validate_journal_lines(value: Any) -> int:
+    if isinstance(value, bool):
+        raise ValidationError("lines must be an integer")
+    try:
+        n = int(value)
+    except (TypeError, ValueError) as exc:
+        raise ValidationError("lines must be an integer") from exc
+    if not (1 <= n <= 2000):
+        raise ValidationError("lines must be between 1 and 2000")
+    return n
+
+
+def validate_journal_since(value: Any) -> str:
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return ""
+    if not isinstance(value, str):
+        raise ValidationError("since must be a string")
+    cleaned = value.strip()
+    if cleaned.startswith("-") or not JOURNAL_SINCE_RE.fullmatch(cleaned):
+        raise ValidationError("Invalid journal 'since' filter")
+    return cleaned
+
+
+def validate_journal_priority(value: Any) -> str:
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return ""
+    if not isinstance(value, str):
+        raise ValidationError("priority must be a string")
+    cleaned = value.strip().lower()
+    if cleaned not in ALLOWED_JOURNAL_PRIORITIES:
+        raise ValidationError("Invalid journal priority level")
+    return cleaned

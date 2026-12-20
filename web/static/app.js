@@ -4,11 +4,18 @@ const state = {
   portalFqdn: "",
   sshHost: "",
   baseDomain: "",
-  section: "overview", // overview | telemetry | ssh | routes | docker | agy | admin-users | admin-domains | admin-settings
+  section: "overview", // overview | telemetry | terminal | ssh | routes | docker | systemd | agy | admin-users | admin-domains | admin-systemd | admin-settings
   sidebarPinned: localStorage.getItem("upanel_sidebar_pinned") !== "false",
   telemetryWindow: "15m",
   telemetryLive: true,
   telemetryTimer: null,
+  terminalActiveSession: null,
+  terminalFontSize: Math.max(11, Math.min(20, Number(localStorage.getItem("upanel_term_font") || 13))),
+  terminalRuntime: null,
+  systemdScope: "user",
+  systemdFilter: "all",
+  systemdQuery: "",
+  systemdIncludeTransient: false,
   dockerTab: "containers", // containers | images | networks
   dockerQuery: "",
   impersonate: null,
@@ -25,12 +32,15 @@ const toastRoot = document.getElementById("toast-root");
 const ICONS = {
   overview: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.8"/><rect x="14" y="3" width="7" height="5" rx="1.8"/><rect x="14" y="12" width="7" height="9" rx="1.8"/><rect x="3" y="16" width="7" height="5" rx="1.8"/></svg>`,
   telemetry: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m7 15 4-4 3 3 6-7"/></svg>`,
+  terminal: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2.5"/><path d="m7 9 3 3-3 3"/><line x1="13" y1="15" x2="17" y2="15"/></svg>`,
   ssh: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="4.5"/></svg>`,
   routes: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8"/><path d="M3.6 15h16.8"/><path d="M12 3a14.5 14.5 0 0 0 0 18"/><path d="M12 3a14.5 14.5 0 0 1 0 18"/></svg>`,
   docker: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.3 7 12 12 20.7 7"/><line x1="12" y1="22" x2="12" y2="12"/></svg>`,
+  systemd: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><circle cx="7" cy="7" r="1"/><circle cx="7" cy="17" r="1"/><line x1="11" y1="7" x2="17" y2="7"/><line x1="11" y1="17" x2="17" y2="17"/></svg>`,
   agy: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>`,
   "admin-users": `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>`,
   "admin-domains": `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>`,
+  "admin-systemd": `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 2 7l10 5 10-5-10-5z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg>`,
   "admin-settings": `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>`,
   refresh: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>`,
   theme: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>`,
@@ -104,6 +114,11 @@ function statusBadge(st) {
     active: ["badge-success badge-dot", "正常"],
     ready: ["badge-success badge-dot", "运行中"],
     running: ["badge-success badge-dot", "运行中"],
+    attached: ["badge-success badge-dot", "已接入"],
+    detached: ["badge-info badge-dot", "后台持久运行"],
+    activating: ["badge-info badge-dot", "启动中"],
+    deactivating: ["badge-warning badge-dot", "停止中"],
+    inactive: ["", "未运行"],
     succeeded: ["badge-success", "已完成"],
     issued: ["badge-success", "已签发"],
     inherited: ["badge-success", "泛域 TLS"],
@@ -622,6 +637,31 @@ function stopTelemetryPoller() {
   }
 }
 
+function disposeTerminalRuntime({ sendDetach = true } = {}) {
+  const rt = state.terminalRuntime;
+  if (!rt) return;
+  rt.disposed = true;
+  state.terminalRuntime = null;
+  if (rt.pingTimer) clearInterval(rt.pingTimer);
+  if (rt.resizeTimer) clearTimeout(rt.resizeTimer);
+  if (rt.resizeObs) {
+    try { rt.resizeObs.disconnect(); } catch {}
+  }
+  if (rt.onWindowResize) window.removeEventListener("resize", rt.onWindowResize);
+  if (rt.onKeyDown) window.removeEventListener("keydown", rt.onKeyDown);
+  if (rt.ws) {
+    try {
+      if (sendDetach && rt.ws.readyState === WebSocket.OPEN) {
+        rt.ws.send(JSON.stringify({ type: "detach" }));
+      }
+      rt.ws.close();
+    } catch {}
+  }
+  if (rt.term) {
+    try { rt.term.dispose(); } catch {}
+  }
+}
+
 function toggleTheme() {
   const cur = document.documentElement.getAttribute("data-theme");
   const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
@@ -806,6 +846,7 @@ async function navigateTo(nextSection) {
 
 async function renderShell() {
   stopTelemetryPoller();
+  disposeTerminalRuntime();
   if (!state.me) {
     renderLogin();
     return;
@@ -813,14 +854,17 @@ async function renderShell() {
   const userNav = [
     ["overview", "概览"],
     ["telemetry", "机器看板"],
+    ["terminal", "远程终端"],
     ["ssh", "SSH 密钥"],
     ["routes", "反向代理"],
     ["docker", "Docker 容器"],
+    ["systemd", "用户服务"],
     ["agy", "Antigravity CLI"],
   ];
   const adminNav = [
     ["admin-users", "用户管理"],
     ["admin-domains", "域名与证书"],
+    ["admin-systemd", "系统服务"],
     ["admin-settings", "系统与审计"],
   ];
 
@@ -984,6 +1028,7 @@ async function renderShell() {
 
   const doLogout = async () => {
     stopTelemetryPoller();
+    disposeTerminalRuntime();
     try {
       await api("/api/auth/logout", { method: "POST" });
     } catch {}
@@ -1069,6 +1114,7 @@ function openChangePasswordModal() {
 
 async function renderSection() {
   stopTelemetryPoller();
+  disposeTerminalRuntime();
   const main = document.getElementById("main-col");
   if (!main) return;
   try {
@@ -1083,6 +1129,9 @@ async function renderSection() {
       case "telemetry":
         await viewTelemetry(main);
         break;
+      case "terminal":
+        await viewTerminal(main);
+        break;
       case "ssh":
         await viewSshKeys(main);
         break;
@@ -1092,6 +1141,9 @@ async function renderSection() {
       case "docker":
         await viewDocker(main);
         break;
+      case "systemd":
+        await viewSystemd(main, { scope: "user" });
+        break;
       case "agy":
         await viewAgy(main);
         break;
@@ -1100,6 +1152,9 @@ async function renderSection() {
         break;
       case "admin-domains":
         await viewAdminDomains(main);
+        break;
+      case "admin-systemd":
+        await viewSystemd(main, { scope: "system" });
         break;
       case "admin-settings":
         await viewAdminSettings(main);
@@ -1257,13 +1312,23 @@ async function viewOverview(main) {
           <h3 style="margin:0">快捷模块</h3>
         </div>
         <div class="tile-grid-2">
+          <div class="mini-tile clickable" data-goto="terminal">
+            <div class="row-between"><span class="tile-icon indigo">T</span><span class="small muted">Screen</span></div>
+            <div style="font-weight:700">远程终端</div>
+            <div class="small muted">在线 SSH 与持久会话</div>
+          </div>
+          <div class="mini-tile clickable" data-goto="systemd">
+            <div class="row-between"><span class="tile-icon teal">S</span><span class="small muted">Systemd</span></div>
+            <div style="font-weight:700">服务管理</div>
+            <div class="small muted">systemctl 启停与日志</div>
+          </div>
           <div class="mini-tile clickable" data-goto="ssh">
-            <div class="row-between"><span class="tile-icon indigo">K</span><span class="small muted">SSH</span></div>
+            <div class="row-between"><span class="tile-icon violet">K</span><span class="small muted">SSH</span></div>
             <div style="font-weight:700">SSH 密钥</div>
             <div class="small muted">公钥管理与密钥对生成</div>
           </div>
           <div class="mini-tile clickable" data-goto="routes">
-            <div class="row-between"><span class="tile-icon teal">R</span><span class="small muted">HTTPS</span></div>
+            <div class="row-between"><span class="tile-icon mint">R</span><span class="small muted">HTTPS</span></div>
             <div style="font-weight:700">反向代理</div>
             <div class="small muted">泛域子域名与独立证书</div>
           </div>
@@ -1273,7 +1338,7 @@ async function viewOverview(main) {
             <div class="small muted">容器、镜像与虚拟网络</div>
           </div>
           <div class="mini-tile clickable" data-goto="agy">
-            <div class="row-between"><span class="tile-icon mint">A</span><span class="small muted">CLI</span></div>
+            <div class="row-between"><span class="tile-icon indigo">A</span><span class="small muted">CLI</span></div>
             <div style="font-weight:700">Antigravity CLI</div>
             <div class="small muted">版本切换与远程控制</div>
           </div>
@@ -4880,6 +4945,1604 @@ async function viewAdminSettings(main, { forceCheck = false } = {}) {
       toast(err.message, "err");
     }
   };
+}
+
+/* =========================================================================
+   Remote Terminal (GNU Screen Persistent Manager + xterm.js WebSocket PTY)
+   ========================================================================= */
+let _xtermLoaderPromise = null;
+
+function loadScriptOnce(src) {
+  return new Promise((resolve, reject) => {
+    const existing = document.querySelector(`script[data-vendor-src="${src}"]`);
+    if (existing && existing.dataset.loaded === "true") {
+      resolve();
+      return;
+    }
+    const script = document.createElement("script");
+    script.src = src;
+    script.async = false;
+    script.dataset.vendorSrc = src;
+    script.onload = () => {
+      script.dataset.loaded = "true";
+      resolve();
+    };
+    script.onerror = () => reject(new Error(`加载终端组件失败：${src}`));
+    document.head.appendChild(script);
+  });
+}
+
+function ensureXtermLoaded() {
+  if (window.Terminal && window.FitAddon?.FitAddon) return Promise.resolve();
+  if (!_xtermLoaderPromise) {
+    _xtermLoaderPromise = (async () => {
+      await loadScriptOnce("/static/vendor/xterm.js?v=10");
+      await loadScriptOnce("/static/vendor/addon-fit.js?v=10");
+      if (!window.Terminal || !window.FitAddon?.FitAddon) {
+        throw new Error("终端渲染引擎初始化失败");
+      }
+    })().catch((err) => {
+      _xtermLoaderPromise = null;
+      throw err;
+    });
+  }
+  return _xtermLoaderPromise;
+}
+
+function b64ToBytes(b64) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function screenLocalAttachCmd(username, sshHost, sessionId) {
+  const host = sshHost || location.hostname;
+  return `ssh ${username}@${host} -t "screen -x ${sessionId}"`;
+}
+
+function openCreateScreenModal({ homeDir, onCreated }) {
+  const defaultName = `work-${Math.random().toString(36).slice(2, 6)}`;
+  openModal(
+    "新建 Screen 持久会话",
+    `
+      <div class="field">
+        <label>会话名称 <span class="muted small">（字母/数字开头，支持 . _ -）</span></label>
+        <input id="sc-name" class="mono" value="${esc(defaultName)}" placeholder="例如 dev / train / bot" />
+      </div>
+      <div class="field">
+        <label>工作目录</label>
+        <input id="sc-cwd" class="mono" value="${esc(homeDir || "~")}" placeholder="~" />
+      </div>
+      <div class="field">
+        <label>初始命令 <span class="muted small">（留空则直接启动交互式登录 Shell）</span></label>
+        <input id="sc-cmd" class="mono" placeholder="例如 python3 train.py 或 htop" />
+      </div>
+      <div class="grid-2">
+        <div class="field">
+          <label>滚屏历史行数</label>
+          <input id="sc-scrollback" type="number" min="100" max="100000" value="10000" />
+        </div>
+        <div class="field" style="display:flex;flex-direction:column;justify-content:flex-end;gap:8px;padding-bottom:4px">
+          <label style="display:flex;align-items:center;gap:8px;margin:0;cursor:pointer">
+            <input type="checkbox" id="sc-keep-open" checked style="width:auto" />
+            <span>命令退出后保留 Shell</span>
+          </label>
+          <label style="display:flex;align-items:center;gap:8px;margin:0;cursor:pointer">
+            <input type="checkbox" id="sc-auto-attach" checked style="width:auto" />
+            <span>创建后立即接入终端</span>
+          </label>
+        </div>
+      </div>
+      <div id="sc-err" class="small" style="color:var(--danger);min-height:18px"></div>
+      <div class="row-end" style="margin-top:8px">
+        <button class="btn" id="sc-cancel">取消</button>
+        <button class="btn btn-primary" id="sc-submit">创建会话</button>
+      </div>
+    `,
+    {
+      onMount: () => {
+        const nameEl = document.getElementById("sc-name");
+        nameEl.focus();
+        nameEl.select();
+        document.getElementById("sc-cancel").onclick = closeModal;
+        const submit = async () => {
+          const errEl = document.getElementById("sc-err");
+          const btn = document.getElementById("sc-submit");
+          errEl.textContent = "";
+          const name = nameEl.value.trim();
+          if (!name) {
+            errEl.textContent = "请输入会话名称";
+            return;
+          }
+          btn.disabled = true;
+          btn.textContent = "创建中…";
+          try {
+            const res = await api(`/api/users/${targetSlug()}/terminal/sessions`, {
+              method: "POST",
+              body: {
+                name,
+                cwd: document.getElementById("sc-cwd").value.trim(),
+                command: document.getElementById("sc-cmd").value.trim(),
+                keep_open: document.getElementById("sc-keep-open").checked,
+                scrollback: Number(document.getElementById("sc-scrollback").value || 10000),
+              },
+            });
+            const autoAttach = document.getElementById("sc-auto-attach").checked;
+            closeModal();
+            toast(`已创建持久会话 ${name}`);
+            if (onCreated) await onCreated(res.session || { id: name, name }, autoAttach);
+          } catch (err) {
+            errEl.textContent = err.message;
+            btn.disabled = false;
+            btn.textContent = "创建会话";
+          }
+        };
+        document.getElementById("sc-submit").onclick = submit;
+        nameEl.onkeydown = (e) => { if (e.key === "Enter") submit(); };
+      },
+    }
+  );
+}
+
+function openScreenCaptureModal(sessionObj, { onChanged } = {}) {
+  let lines = 300;
+  openModal(
+    `会话输出快照 · ${sessionObj.name}`,
+    `
+      <div class="row-between" style="margin-bottom:10px;gap:8px;flex-wrap:wrap">
+        <div class="row" style="gap:8px">
+          <span class="mono small muted">${esc(sessionObj.id)}</span>
+          ${statusBadge(sessionObj.state)}
+        </div>
+        <div class="row" style="gap:6px">
+          <select id="cap-lines" style="width:auto;padding:5px 8px">
+            <option value="100">最近 100 行</option>
+            <option value="300" selected>最近 300 行</option>
+            <option value="1000">最近 1000 行</option>
+          </select>
+          <button class="btn btn-sm" id="cap-refresh">刷新</button>
+          <button class="btn btn-sm" id="cap-copy">复制</button>
+        </div>
+      </div>
+      <pre class="journal-pre" id="cap-out">加载中…</pre>
+      <div class="row" style="margin-top:12px;gap:8px">
+        <input id="cap-send-input" class="mono" placeholder="向该会话后台发送一条命令（按回车发送）…" style="flex:1" />
+        <button class="btn btn-primary btn-sm" id="cap-send-btn">发送命令</button>
+        <button class="btn btn-sm btn-danger" id="cap-ctrlc" title="发送中断信号 Ctrl+C">Ctrl+C</button>
+      </div>
+    `,
+    {
+      size: "modal-lg",
+      onMount: () => {
+        const outEl = document.getElementById("cap-out");
+        const loadCapture = async () => {
+          outEl.textContent = "正在抓取滚屏缓冲…";
+          try {
+            const res = await api(
+              `/api/users/${targetSlug()}/terminal/sessions/${encodeURIComponent(sessionObj.id)}/capture?lines=${lines}`
+            );
+            outEl.textContent = res.content || "（当前缓冲区为空）";
+            outEl.scrollTop = outEl.scrollHeight;
+          } catch (err) {
+            outEl.textContent = `获取失败：${err.message}`;
+          }
+        };
+        document.getElementById("cap-lines").onchange = (e) => {
+          lines = Number(e.target.value || 300);
+          loadCapture();
+        };
+        document.getElementById("cap-refresh").onclick = loadCapture;
+        document.getElementById("cap-copy").onclick = () => copyText(outEl.textContent || "");
+
+        const sendCmd = async (text, appendEnter = true) => {
+          try {
+            await api(
+              `/api/users/${targetSlug()}/terminal/sessions/${encodeURIComponent(sessionObj.id)}/send`,
+              { method: "POST", body: { text, append_enter: appendEnter } }
+            );
+            toast(appendEnter ? "命令已发送到会话" : "已发送中断信号 Ctrl+C");
+            setTimeout(loadCapture, 350);
+            if (onChanged) onChanged();
+          } catch (err) {
+            toast(err.message, "err");
+          }
+        };
+        const inputEl = document.getElementById("cap-send-input");
+        document.getElementById("cap-send-btn").onclick = () => {
+          const val = inputEl.value;
+          if (!val) return;
+          inputEl.value = "";
+          sendCmd(val, true);
+        };
+        inputEl.onkeydown = (e) => {
+          if (e.key === "Enter") {
+            const val = inputEl.value;
+            if (!val) return;
+            inputEl.value = "";
+            sendCmd(val, true);
+          }
+        };
+        document.getElementById("cap-ctrlc").onclick = () => sendCmd("\x03", false);
+        loadCapture();
+      },
+    }
+  );
+}
+
+async function viewTerminal(main) {
+  const data = await api(`/api/users/${targetSlug()}/terminal/sessions`);
+  let sessions = data.sessions || [];
+  const username = data.username || state.targetProfile?.username || state.me.username;
+  const sshHost = data.ssh_host || state.sshHost || location.hostname;
+  const homeDir = data.home_dir || state.targetProfile?.home_dir || "~";
+
+  const aliveCount = sessions.filter((s) => s.state !== "dead").length;
+  const deadCount = sessions.filter((s) => s.state === "dead").length;
+
+  main.innerHTML = `
+    <div class="page-head">
+      <div>
+        <div class="row" style="gap:10px;flex-wrap:wrap">
+          <h1>远程终端</h1>
+          <span class="badge ${data.linger ? "badge-success badge-dot" : "badge-warning badge-dot"}">
+            ${data.linger ? "Linger 持久驻留" : "Linger 未开启"}
+          </span>
+          <span class="badge badge-info" id="term-alive-badge">活跃会话 ${aliveCount}</span>
+        </div>
+        <div class="page-sub">基于 GNU Screen 的网页交互终端，关闭或切换页面后会话仍在 <span class="mono">${esc(username)}</span> 后台持续运行</div>
+      </div>
+      <div class="row" style="flex-wrap:wrap;gap:8px">
+        <button class="btn btn-primary" id="btn-sc-new">+ 新建持久会话</button>
+        <button class="btn" id="btn-sc-quick">快速 Shell</button>
+        ${deadCount > 0 ? `<button class="btn btn-danger" id="btn-sc-wipe">清理失效 (${deadCount})</button>` : ""}
+        <button class="btn" id="btn-sc-refresh">刷新列表</button>
+      </div>
+    </div>
+
+    ${
+      !data.installed
+        ? `<div class="card"><p style="color:var(--danger);margin:0">宿主机未检测到 GNU screen，请先在主机安装 <code>screen</code>。</p></div>`
+        : ""
+    }
+
+    <div class="term-workspace">
+      <div class="card term-sessions-card">
+        <div class="term-sessions-head">
+          <h3 style="margin:0;font-size:14.5px">Screen 持久会话</h3>
+          <span class="small muted mono">${esc(username)}</span>
+        </div>
+        <div class="term-sessions-list" id="term-sessions-list"></div>
+      </div>
+
+      <div class="card term-stage-card" id="term-stage-card">
+        <div class="term-toolbar">
+          <div class="term-toolbar-left">
+            <span class="term-dots" aria-hidden="true"><span></span><span></span><span></span></span>
+            <span class="term-session-title mono" id="term-active-title">未接入会话</span>
+            <span class="term-conn-pill" id="term-conn-pill">待连接</span>
+          </div>
+          <div class="term-toolbar-actions">
+            <button class="term-btn" id="tb-ctrlc" title="向终端发送 Ctrl+C">Ctrl+C</button>
+            <button class="term-btn" id="tb-clear" title="清屏 (Ctrl+L)">清屏</button>
+            <button class="term-btn" id="tb-font-dec" title="缩小字号">A-</button>
+            <button class="term-btn" id="tb-font-inc" title="放大字号">A+</button>
+            <button class="term-btn" id="tb-reconnect" title="重新接入当前会话">重连</button>
+            <button class="term-btn danger" id="tb-detach" title="仅断开网页视图，保留后台持久运行">分离</button>
+            <button class="term-btn" id="tb-fullscreen" title="全屏切换">全屏</button>
+          </div>
+        </div>
+
+        <div class="term-viewport-wrap">
+          <div class="term-xterm-host" id="term-xterm-host"></div>
+          <div class="term-empty-overlay" id="term-empty-overlay">
+            <div class="term-empty-icon">${ICONS.terminal}</div>
+            <div style="font-size:15px;font-weight:700;color:#f8fafc">选择一个持久会话，或新建交互终端</div>
+            <div class="small" style="color:#94a3b8;max-width:420px;line-height:1.6">
+              所有终端运行在独立的 <code style="color:#c7d2fe">screen</code> 会话中；断网、刷新浏览器或点击「分离」都不会中断任务，也可在本机终端使用 SSH 随时同步接入同一画面。
+            </div>
+            <div class="row" style="margin-top:4px;gap:8px">
+              <button class="btn btn-primary" id="empty-quick-shell">立即新建交互 Shell</button>
+              <button class="btn" id="empty-new-custom" style="background:#1c2432;border-color:#334155;color:#e2e8f0">自定义命令启动</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="term-statusbar">
+          <div class="row" style="gap:10px;min-width:0;flex:1">
+            <span class="mono" id="term-size-label">-- × --</span>
+            <span class="term-ssh-cmd mono" id="term-ssh-cmd">请选择左侧会话查看本地 SSH 接入命令</span>
+          </div>
+          <button class="term-btn" id="tb-copy-ssh">复制本地接入命令</button>
+        </div>
+      </div>
+    </div>
+  `;
+
+  const listEl = document.getElementById("term-sessions-list");
+  const titleEl = document.getElementById("term-active-title");
+  const pillEl = document.getElementById("term-conn-pill");
+  const xtermHost = document.getElementById("term-xterm-host");
+  const emptyOverlay = document.getElementById("term-empty-overlay");
+  const stageCard = document.getElementById("term-stage-card");
+  const sizeLabel = document.getElementById("term-size-label");
+  const sshCmdEl = document.getElementById("term-ssh-cmd");
+  const aliveBadge = document.getElementById("term-alive-badge");
+
+  let selectedSessionObj = null;
+
+  const setConnPill = (cls, text) => {
+    if (!pillEl) return;
+    pillEl.className = `term-conn-pill ${cls}`;
+    pillEl.textContent = text;
+  };
+
+  const refreshSessionsList = async () => {
+    try {
+      const latest = await api(`/api/users/${targetSlug()}/terminal/sessions`);
+      sessions = latest.sessions || [];
+      const alive = sessions.filter((s) => s.state !== "dead").length;
+      if (aliveBadge) aliveBadge.textContent = `活跃会话 ${alive}`;
+      renderSessionsList();
+    } catch {}
+  };
+
+  const renderSessionsList = () => {
+    if (!sessions.length) {
+      listEl.innerHTML = `
+        <div class="muted small" style="padding:24px 8px;text-align:center;line-height:1.7">
+          暂无运行中的 Screen 会话<br/>点击上方「快速 Shell」或「新建持久会话」即可开始
+        </div>`;
+      return;
+    }
+    listEl.innerHTML = sessions
+      .map((s) => {
+        const isActive = state.terminalActiveSession === s.id;
+        const isDead = s.state === "dead";
+        const metaParts = [`#${s.pid}`];
+        if (s.uptime_sec != null) metaParts.push(`运行 ${fmtDuration(s.uptime_sec)}`);
+        if (s.rss_bytes != null && s.rss_bytes > 0) metaParts.push(fmtBytes(s.rss_bytes));
+        const cmdPreview = s.foreground_cmd || s.cwd || "";
+        return `
+          <div class="screen-item ${isActive ? "active" : ""} ${isDead ? "dead" : ""}" data-sid="${esc(s.id)}">
+            <div class="screen-item-top">
+              <span class="screen-item-name truncate">
+                <span class="screen-dot ${esc(s.state)}"></span>
+                <span class="mono truncate">${esc(s.name)}</span>
+              </span>
+              ${statusBadge(s.state)}
+            </div>
+            <div class="screen-item-meta mono">
+              ${metaParts.map((m) => `<span>${esc(m)}</span>`).join("")}
+            </div>
+            ${cmdPreview ? `<div class="screen-item-cmd mono" title="${esc(cmdPreview)}">${esc(cmdPreview)}</div>` : ""}
+            <div class="screen-item-actions">
+              ${
+                !isDead
+                  ? `<button class="btn btn-sm btn-primary" data-act="attach" data-sid="${esc(s.id)}">${isActive ? "聚焦" : "接入"}</button>
+                     <button class="btn btn-sm" data-act="capture" data-sid="${esc(s.id)}">快照</button>
+                     <button class="btn btn-sm" data-act="copyssh" data-sid="${esc(s.id)}">SSH</button>`
+                  : ""
+              }
+              <button class="btn btn-sm btn-danger" data-act="kill" data-sid="${esc(s.id)}">${isDead ? "清理" : "终止"}</button>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+
+    listEl.querySelectorAll(".screen-item").forEach((card) => {
+      card.onclick = (e) => {
+        if (e.target.closest("button")) return;
+        const sid = card.dataset.sid;
+        const found = sessions.find((x) => x.id === sid);
+        if (found && found.state !== "dead") {
+          attachTerminalSession(found);
+        }
+      };
+    });
+
+    listEl.querySelectorAll("button[data-act]").forEach((btn) => {
+      btn.onclick = async (e) => {
+        e.stopPropagation();
+        const act = btn.dataset.act;
+        const sid = btn.dataset.sid;
+        const found = sessions.find((x) => x.id === sid);
+        if (!found) return;
+        if (act === "attach") {
+          await attachTerminalSession(found);
+        } else if (act === "capture") {
+          openScreenCaptureModal(found, { onChanged: refreshSessionsList });
+        } else if (act === "copyssh") {
+          copyText(screenLocalAttachCmd(username, sshHost, found.id));
+        } else if (act === "kill") {
+          const ok = await confirmModal({
+            title: found.state === "dead" ? "清理失效会话" : "终止持久会话",
+            message:
+              found.state === "dead"
+                ? `确认清理失效的 Screen 套接字 ${found.id}？`
+                : `确认终止会话 ${found.name} (${found.id})？该会话内正在运行的进程将被停止。`,
+            confirmText: found.state === "dead" ? "确认清理" : "确认终止",
+            danger: true,
+          });
+          if (!ok) return;
+          try {
+            if (state.terminalActiveSession === found.id) {
+              disposeTerminalRuntime({ sendDetach: false });
+              state.terminalActiveSession = null;
+              selectedSessionObj = null;
+              titleEl.textContent = "未接入会话";
+              setConnPill("", "已断开");
+              emptyOverlay.style.display = "flex";
+            }
+            await api(
+              `/api/users/${targetSlug()}/terminal/sessions/${encodeURIComponent(found.id)}`,
+              { method: "DELETE" }
+            );
+            toast(`已移除会话 ${found.name}`);
+            await refreshSessionsList();
+          } catch (err) {
+            toast(err.message, "err");
+          }
+        }
+      };
+    });
+  };
+
+  const attachTerminalSession = async (sessObj) => {
+    disposeTerminalRuntime({ sendDetach: true });
+    selectedSessionObj = sessObj;
+    state.terminalActiveSession = sessObj.id;
+    titleEl.textContent = `${sessObj.name} · ${sessObj.id}`;
+    sshCmdEl.textContent = screenLocalAttachCmd(username, sshHost, sessObj.id);
+    emptyOverlay.style.display = "none";
+    setConnPill("connecting", "连接中…");
+    renderSessionsList();
+
+    try {
+      await ensureXtermLoaded();
+    } catch (err) {
+      setConnPill("error", "组件加载失败");
+      toast(err.message, "err");
+      return;
+    }
+
+    xtermHost.innerHTML = "";
+    const term = new window.Terminal({
+      cursorBlink: true,
+      fontSize: state.terminalFontSize,
+      fontFamily: '"JetBrains Mono", "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+      scrollback: 5000,
+      convertEol: false,
+      theme: {
+        background: "#0d1117",
+        foreground: "#e6edf3",
+        cursor: "#7c6cf8",
+        cursorAccent: "#0d1117",
+        selectionBackground: "rgba(124, 108, 248, 0.35)",
+        black: "#161b22",
+        red: "#ff7b72",
+        green: "#3fb950",
+        yellow: "#d29922",
+        blue: "#58a6ff",
+        magenta: "#bc8cff",
+        cyan: "#39c5cf",
+        white: "#b1bac4",
+        brightBlack: "#6e7681",
+        brightRed: "#ffa198",
+        brightGreen: "#56d364",
+        brightYellow: "#e3b341",
+        brightBlue: "#79c0ff",
+        brightMagenta: "#d2a8ff",
+        brightCyan: "#56d4dd",
+        brightWhite: "#f0f6fc",
+      },
+    });
+    const fitAddon = new window.FitAddon.FitAddon();
+    term.loadAddon(fitAddon);
+    term.open(xtermHost);
+    fitAddon.fit();
+
+    const cols = Math.max(40, Math.min(400, term.cols || 120));
+    const rows = Math.max(10, Math.min(200, term.rows || 36));
+    sizeLabel.textContent = `${cols} × ${rows}`;
+
+    let ticketRes;
+    try {
+      ticketRes = await api(`/api/users/${targetSlug()}/terminal/ws-ticket`, {
+        method: "POST",
+        body: { session: sessObj.id },
+      });
+    } catch (err) {
+      setConnPill("error", "鉴权失败");
+      term.writeln(`\r\n\x1b[31m[错误] 无法获取终端连接票据：${err.message}\x1b[0m`);
+      return;
+    }
+
+    const wsProto = location.protocol === "https:" ? "wss:" : "ws:";
+    const wsUrl =
+      `${wsProto}//${location.host}/api/users/${encodeURIComponent(targetSlug())}/terminal/ws` +
+      `?ticket=${encodeURIComponent(ticketRes.ticket)}&cols=${cols}&rows=${rows}`;
+
+    const ws = new WebSocket(wsUrl);
+    const runtime = {
+      ws,
+      term,
+      fitAddon,
+      resizeObs: null,
+      resizeTimer: null,
+      pingTimer: null,
+      onWindowResize: null,
+      onKeyDown: null,
+      sessionId: sessObj.id,
+      disposed: false,
+    };
+    state.terminalRuntime = runtime;
+
+    const syncResize = () => {
+      if (runtime.disposed) return;
+      if (runtime.resizeTimer) clearTimeout(runtime.resizeTimer);
+      runtime.resizeTimer = setTimeout(() => {
+        if (runtime.disposed) return;
+        try {
+          fitAddon.fit();
+          const c = Math.max(20, Math.min(400, term.cols || 120));
+          const r = Math.max(5, Math.min(200, term.rows || 36));
+          sizeLabel.textContent = `${c} × ${r}`;
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: "resize", cols: c, rows: r }));
+          }
+        } catch {}
+      }, 60);
+    };
+
+    if (typeof ResizeObserver !== "undefined") {
+      runtime.resizeObs = new ResizeObserver(syncResize);
+      runtime.resizeObs.observe(xtermHost);
+    }
+    runtime.onWindowResize = syncResize;
+    window.addEventListener("resize", syncResize);
+    runtime.onKeyDown = (e) => {
+      if (e.key === "Escape" && stageCard.classList.contains("term-fullscreen")) {
+        stageCard.classList.remove("term-fullscreen");
+        syncResize();
+      }
+    };
+    window.addEventListener("keydown", runtime.onKeyDown);
+
+    term.onData((text) => {
+      if (!runtime.disposed && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: "input", data: text }));
+      }
+    });
+
+    ws.onopen = () => {
+      if (runtime.disposed) return;
+      runtime.pingTimer = setInterval(() => {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: "ping" }));
+        }
+      }, 25000);
+    };
+
+    ws.onmessage = (ev) => {
+      if (runtime.disposed) return;
+      let msg;
+      try {
+        msg = JSON.parse(ev.data);
+      } catch {
+        return;
+      }
+      if (msg.type === "ready") {
+        setConnPill("connected", "已连接");
+        term.focus();
+        syncResize();
+        refreshSessionsList();
+      } else if (msg.type === "output" && msg.data) {
+        term.write(b64ToBytes(msg.data));
+      } else if (msg.type === "error") {
+        setConnPill("error", "连接失败");
+        term.writeln(`\r\n\x1b[31m[错误] ${msg.message || "终端异常"}\x1b[0m`);
+      } else if (msg.type === "exit") {
+        setConnPill("", "已退出 / 已分离");
+        term.writeln(`\r\n\x1b[90m[终端连接已结束 — 如仅分离，后台 Screen 会话仍在持续运行]\x1b[0m`);
+        refreshSessionsList();
+      }
+    };
+
+    ws.onerror = () => {
+      if (runtime.disposed) return;
+      setConnPill("error", "连接异常");
+    };
+
+    ws.onclose = () => {
+      if (runtime.disposed) return;
+      if (runtime.pingTimer) {
+        clearInterval(runtime.pingTimer);
+        runtime.pingTimer = null;
+      }
+      if (pillEl && pillEl.classList.contains("connected")) {
+        setConnPill("", "连接已断开");
+      }
+      refreshSessionsList();
+    };
+  };
+
+  const quickCreateShell = async () => {
+    const quickName = `shell-${Math.random().toString(36).slice(2, 6)}`;
+    try {
+      const res = await api(`/api/users/${targetSlug()}/terminal/sessions`, {
+        method: "POST",
+        body: { name: quickName, cwd: homeDir, command: "", keep_open: true, scrollback: 10000 },
+      });
+      toast(`已启动持久终端 ${quickName}`);
+      await refreshSessionsList();
+      const target = res.session || sessions.find((s) => s.name === quickName);
+      if (target) await attachTerminalSession(target);
+    } catch (err) {
+      toast(err.message, "err");
+    }
+  };
+
+  const openNewModal = () =>
+    openCreateScreenModal({
+      homeDir,
+      onCreated: async (createdSess, autoAttach) => {
+        await refreshSessionsList();
+        const found = sessions.find((s) => s.id === createdSess.id || s.name === createdSess.name) || createdSess;
+        if (autoAttach && found) await attachTerminalSession(found);
+      },
+    });
+
+  document.getElementById("btn-sc-new").onclick = openNewModal;
+  document.getElementById("empty-new-custom").onclick = openNewModal;
+  document.getElementById("btn-sc-quick").onclick = quickCreateShell;
+  document.getElementById("empty-quick-shell").onclick = quickCreateShell;
+  document.getElementById("btn-sc-refresh").onclick = refreshSessionsList;
+
+  const wipeBtn = document.getElementById("btn-sc-wipe");
+  if (wipeBtn) {
+    wipeBtn.onclick = async () => {
+      try {
+        await api(`/api/users/${targetSlug()}/terminal/wipe`, { method: "POST" });
+        toast("已清理失效 Screen 套接字");
+        await viewTerminal(main);
+      } catch (err) {
+        toast(err.message, "err");
+      }
+    };
+  }
+
+  document.getElementById("tb-ctrlc").onclick = () => {
+    const rt = state.terminalRuntime;
+    if (rt && rt.ws && rt.ws.readyState === WebSocket.OPEN) {
+      rt.ws.send(JSON.stringify({ type: "input", data: "\x03" }));
+      rt.term?.focus();
+    }
+  };
+  document.getElementById("tb-clear").onclick = () => {
+    const rt = state.terminalRuntime;
+    if (rt && rt.ws && rt.ws.readyState === WebSocket.OPEN) {
+      rt.ws.send(JSON.stringify({ type: "input", data: "\x0c" }));
+      rt.term?.focus();
+    }
+  };
+  const changeFont = (delta) => {
+    state.terminalFontSize = Math.max(11, Math.min(20, state.terminalFontSize + delta));
+    localStorage.setItem("upanel_term_font", String(state.terminalFontSize));
+    const rt = state.terminalRuntime;
+    if (rt && rt.term) {
+      rt.term.options.fontSize = state.terminalFontSize;
+      rt.fitAddon?.fit();
+      if (rt.ws?.readyState === WebSocket.OPEN) {
+        rt.ws.send(JSON.stringify({ type: "resize", cols: rt.term.cols, rows: rt.term.rows }));
+      }
+      sizeLabel.textContent = `${rt.term.cols} × ${rt.term.rows}`;
+    }
+  };
+  document.getElementById("tb-font-dec").onclick = () => changeFont(-1);
+  document.getElementById("tb-font-inc").onclick = () => changeFont(1);
+  document.getElementById("tb-reconnect").onclick = () => {
+    if (selectedSessionObj) attachTerminalSession(selectedSessionObj);
+  };
+  document.getElementById("tb-detach").onclick = () => {
+    if (!state.terminalRuntime) return;
+    disposeTerminalRuntime({ sendDetach: true });
+    setConnPill("", "已分离（后台运行中）");
+    toast("已安全分离终端，Screen 会话继续在后台运行");
+    refreshSessionsList();
+  };
+  document.getElementById("tb-fullscreen").onclick = () => {
+    stageCard.classList.toggle("term-fullscreen");
+    const rt = state.terminalRuntime;
+    if (rt && rt.fitAddon) {
+      setTimeout(() => {
+        rt.fitAddon.fit();
+        if (rt.ws?.readyState === WebSocket.OPEN) {
+          rt.ws.send(JSON.stringify({ type: "resize", cols: rt.term.cols, rows: rt.term.rows }));
+        }
+        sizeLabel.textContent = `${rt.term.cols} × ${rt.term.rows}`;
+      }, 60);
+    }
+  };
+  document.getElementById("tb-copy-ssh").onclick = () => {
+    if (!selectedSessionObj) {
+      toast("请先选择左侧会话", "err");
+      return;
+    }
+    copyText(screenLocalAttachCmd(username, sshHost, selectedSessionObj.id));
+  };
+
+  renderSessionsList();
+
+  // Auto-reattach previously selected session if it is still alive
+  if (state.terminalActiveSession) {
+    const prev = sessions.find(
+      (s) => s.id === state.terminalActiveSession && s.state !== "dead"
+    );
+    if (prev) {
+      await attachTerminalSession(prev);
+    } else {
+      state.terminalActiveSession = null;
+    }
+  }
+}
+
+/* =========================================================================
+   Systemd Service Manager (User `systemctl --user` & Admin `systemctl`)
+   ========================================================================= */
+function systemdStateBadge(rec) {
+  const active = rec.active_state || "inactive";
+  const sub = rec.sub_state || "";
+  if (active === "active") {
+    const label = sub && sub !== "running" ? `运行中 (${sub})` : "运行中";
+    return `<span class="badge badge-success badge-dot">${esc(label)}</span>`;
+  }
+  if (active === "failed") {
+    return `<span class="badge badge-danger badge-dot">异常失败</span>`;
+  }
+  if (active === "activating" || active === "reloading") {
+    return `<span class="badge badge-info badge-dot">启动中</span>`;
+  }
+  if (active === "deactivating") {
+    return `<span class="badge badge-warning badge-dot">停止中</span>`;
+  }
+  return `<span class="badge">${esc(sub ? `未运行 (${sub})` : "未运行")}</span>`;
+}
+
+function systemdBootBadge(ufState) {
+  if (ufState === "enabled") return `<span class="badge badge-info">开机自启</span>`;
+  if (ufState === "disabled") return `<span class="badge">手动启动</span>`;
+  if (ufState === "static") return `<span class="badge">静态依赖</span>`;
+  if (ufState === "masked") return `<span class="badge badge-danger">已屏蔽</span>`;
+  return ufState ? `<span class="badge">${esc(ufState)}</span>` : "";
+}
+
+function buildSystemdIni({
+  description,
+  execStart,
+  workingDirectory,
+  user,
+  restart,
+  restartSec,
+  envLines,
+  scope,
+}) {
+  const lines = [
+    "[Unit]",
+    `Description=${description || "Custom Managed Service"}`,
+    "After=network-online.target",
+    "Wants=network-online.target",
+    "",
+    "[Service]",
+    "Type=simple",
+  ];
+  if (scope === "system" && user) lines.push(`User=${user}`);
+  if (workingDirectory) lines.push(`WorkingDirectory=${workingDirectory}`);
+  for (const raw of (envLines || "").split("\n")) {
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    lines.push(`Environment="${trimmed.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`);
+  }
+  lines.push(`ExecStart=${execStart || "/usr/bin/python3 -m http.server 8000"}`);
+  lines.push(`Restart=${restart || "on-failure"}`);
+  if (restart !== "no") lines.push(`RestartSec=${restartSec || 3}`);
+  lines.push("");
+  lines.push("[Install]");
+  lines.push(scope === "user" ? "WantedBy=default.target" : "WantedBy=multi-user.target");
+  return lines.join("\n") + "\n";
+}
+
+function openSystemdLogsModal({ apiBase, unit, scope }) {
+  let lines = 200;
+  let since = "";
+  let priority = "";
+  let keyword = "";
+  let rawText = "";
+  let autoTimer = null;
+
+  const stopAuto = () => {
+    if (autoTimer) {
+      clearInterval(autoTimer);
+      autoTimer = null;
+    }
+  };
+
+  openModal(
+    `服务日志 · ${unit}`,
+    `
+      <div class="row-between" style="margin-bottom:10px;gap:8px;flex-wrap:wrap">
+        <div class="row" style="gap:6px;flex-wrap:wrap">
+          <span class="badge badge-info">${scope === "user" ? "journalctl --user" : "journalctl (system)"}</span>
+          <select id="jl-lines" style="width:auto;padding:5px 8px">
+            <option value="100">100 行</option>
+            <option value="200" selected>200 行</option>
+            <option value="500">500 行</option>
+            <option value="1000">1000 行</option>
+          </select>
+          <select id="jl-since" style="width:auto;padding:5px 8px">
+            <option value="">全部时间</option>
+            <option value="15 minutes ago">最近 15 分钟</option>
+            <option value="1 hour ago">最近 1 小时</option>
+            <option value="24 hours ago">最近 24 小时</option>
+            <option value="today">今天</option>
+          </select>
+          <select id="jl-prio" style="width:auto;padding:5px 8px">
+            <option value="">全部级别</option>
+            <option value="err">仅错误 (err+)</option>
+            <option value="warning">警告及以上</option>
+            <option value="info">信息及以上</option>
+          </select>
+        </div>
+        <div class="row" style="gap:6px">
+          <label class="small muted" style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;margin:0">
+            <input type="checkbox" id="jl-auto" style="width:auto" /> 自动刷新
+          </label>
+          <button class="btn btn-sm" id="jl-refresh">刷新</button>
+          <button class="btn btn-sm" id="jl-copy">复制</button>
+          <button class="btn btn-sm" id="jl-dl">下载</button>
+        </div>
+      </div>
+      <div class="field" style="margin-bottom:10px">
+        <input id="jl-kw" placeholder="按关键字过滤日志行（本地即时筛选）…" />
+      </div>
+      <pre class="journal-pre" id="jl-out">正在加载日志…</pre>
+    `,
+    {
+      size: "modal-lg",
+      onClose: stopAuto,
+      onMount: () => {
+        const outEl = document.getElementById("jl-out");
+        const renderFiltered = () => {
+          if (!rawText) {
+            outEl.textContent = "（暂无匹配日志记录）";
+            return;
+          }
+          if (!keyword) {
+            outEl.textContent = rawText;
+          } else {
+            const kw = keyword.toLowerCase();
+            const filtered = rawText
+              .split("\n")
+              .filter((ln) => ln.toLowerCase().includes(kw))
+              .join("\n");
+            outEl.textContent = filtered || `（未找到包含 "${keyword}" 的日志行）`;
+          }
+          outEl.scrollTop = outEl.scrollHeight;
+        };
+
+        const loadLogs = async () => {
+          try {
+            const qs = new URLSearchParams({
+              lines: String(lines),
+              since,
+              priority,
+            });
+            const res = await api(
+              `${apiBase}/units/${encodeURIComponent(unit)}/logs?${qs.toString()}`
+            );
+            rawText = res.content || "";
+            renderFiltered();
+          } catch (err) {
+            outEl.textContent = `加载日志失败：${err.message}`;
+          }
+        };
+
+        document.getElementById("jl-lines").onchange = (e) => {
+          lines = Number(e.target.value || 200);
+          loadLogs();
+        };
+        document.getElementById("jl-since").onchange = (e) => {
+          since = e.target.value;
+          loadLogs();
+        };
+        document.getElementById("jl-prio").onchange = (e) => {
+          priority = e.target.value;
+          loadLogs();
+        };
+        document.getElementById("jl-kw").oninput = (e) => {
+          keyword = e.target.value.trim();
+          renderFiltered();
+        };
+        document.getElementById("jl-auto").onchange = (e) => {
+          stopAuto();
+          if (e.target.checked) {
+            autoTimer = setInterval(loadLogs, 4000);
+          }
+        };
+        document.getElementById("jl-refresh").onclick = loadLogs;
+        document.getElementById("jl-copy").onclick = () => copyText(outEl.textContent || "");
+        document.getElementById("jl-dl").onclick = () =>
+          downloadText(`${unit}.log`, outEl.textContent || "");
+        loadLogs();
+      },
+    }
+  );
+}
+
+async function openSystemdInspectModal({ apiBase, unit, scope, onChanged }) {
+  let info;
+  try {
+    info = await api(`${apiBase}/units/${encodeURIComponent(unit)}`);
+  } catch (err) {
+    toast(err.message, "err");
+    return;
+  }
+  const p = info.properties || {};
+  const rec = info.record || {};
+  const canEdit = Boolean(info.editable);
+  const canDelete = Boolean(info.deletable);
+  const isCritical = Boolean(info.is_critical);
+  const isSelfLocked = Boolean(info.is_self_locked);
+
+  openModal(
+    `服务详情 · ${unit}`,
+    `
+      <div class="row-between" style="margin-bottom:12px;gap:8px;flex-wrap:wrap">
+        <div class="row" style="gap:6px;flex-wrap:wrap">
+          ${systemdStateBadge(rec)}
+          ${systemdBootBadge(rec.unit_file_state)}
+          ${info.is_custom ? `<span class="badge badge-info">自定义单元</span>` : `<span class="badge">内置单元</span>`}
+          ${isCritical ? `<span class="badge badge-warning">核心受保护</span>` : ""}
+        </div>
+        <div class="row" style="gap:6px;flex-wrap:wrap">
+          <button class="btn btn-sm" data-uop="start" ${isSelfLocked ? "disabled" : ""}>启动</button>
+          <button class="btn btn-sm" data-uop="restart" ${isSelfLocked ? "disabled" : ""}>重启</button>
+          <button class="btn btn-sm" data-uop="reload" ${isSelfLocked ? "disabled" : ""}>重载</button>
+          <button class="btn btn-sm btn-danger" data-uop="stop" ${isCritical ? "disabled" : ""}>停止</button>
+          ${
+            rec.unit_file_state === "enabled"
+              ? `<button class="btn btn-sm" data-uop="disable" ${isCritical ? "disabled" : ""}>禁用自启</button>`
+              : `<button class="btn btn-sm" data-uop="enable" ${isSelfLocked ? "disabled" : ""}>启用自启</button>`
+          }
+          ${
+            rec.active_state === "failed"
+              ? `<button class="btn btn-sm" data-uop="reset-failed">重置失败</button>`
+              : ""
+          }
+        </div>
+      </div>
+
+      <div class="unit-props-grid" style="margin-bottom:14px">
+        <div class="unit-prop-row"><span class="unit-prop-k">主进程 PID</span><span class="unit-prop-v mono">${esc(p.main_pid || "-")}</span></div>
+        <div class="unit-prop-row"><span class="unit-prop-k">内存占用</span><span class="unit-prop-v mono">${esc(p.memory_bytes ? fmtBytes(p.memory_bytes) : "-")}</span></div>
+        <div class="unit-prop-row"><span class="unit-prop-k">启动时间</span><span class="unit-prop-v mono">${esc(p.active_since || "-")}</span></div>
+        <div class="unit-prop-row"><span class="unit-prop-k">重启策略</span><span class="unit-prop-v mono">${esc(p.restart || "-")}</span></div>
+        <div class="unit-prop-row" style="grid-column:1 / -1"><span class="unit-prop-k">单元文件路径</span><span class="unit-prop-v mono">${esc(info.fragment_path || info.custom_path || "-")}</span></div>
+        ${p.working_directory ? `<div class="unit-prop-row" style="grid-column:1 / -1"><span class="unit-prop-k">工作目录</span><span class="unit-prop-v mono">${esc(p.working_directory)}</span></div>` : ""}
+        ${p.exec_start ? `<div class="unit-prop-row" style="grid-column:1 / -1"><span class="unit-prop-k">ExecStart</span><span class="unit-prop-v mono">${esc(p.exec_start)}</span></div>` : ""}
+      </div>
+
+      <div class="field">
+        <div class="row-between" style="margin-bottom:6px">
+          <label style="margin:0">单元文件内容 <span class="muted small">${canEdit ? "（可编辑）" : "（只读）"}</span></label>
+          <button class="btn btn-sm" id="sd-copy-unit">复制内容</button>
+        </div>
+        <textarea id="sd-unit-editor" class="unit-editor-area" ${canEdit ? "" : "readonly"}>${esc(info.content || "")}</textarea>
+      </div>
+
+      <div id="sd-insp-err" class="small" style="color:var(--danger);min-height:18px"></div>
+      <div class="row-between" style="margin-top:8px;gap:8px;flex-wrap:wrap">
+        <div>
+          ${canDelete ? `<button class="btn btn-danger btn-sm" id="sd-delete-unit">删除自定义服务</button>` : ""}
+        </div>
+        <div class="row" style="gap:8px">
+          <button class="btn" id="sd-insp-close">关闭</button>
+          ${
+            canEdit
+              ? `<button class="btn" id="sd-save-only">保存并重载</button>
+                 <button class="btn btn-primary" id="sd-save-restart">保存并重启</button>`
+              : ""
+          }
+        </div>
+      </div>
+    `,
+    {
+      size: "modal-lg",
+      onMount: () => {
+        const errEl = document.getElementById("sd-insp-err");
+        const editorEl = document.getElementById("sd-unit-editor");
+        document.getElementById("sd-insp-close").onclick = closeModal;
+        document.getElementById("sd-copy-unit").onclick = () => copyText(editorEl.value || "");
+
+        document.querySelectorAll("[data-uop]").forEach((btn) => {
+          btn.onclick = async () => {
+            const op = btn.dataset.uop;
+            errEl.textContent = "";
+            btn.disabled = true;
+            try {
+              await api(`${apiBase}/units/${encodeURIComponent(unit)}/action`, {
+                method: "POST",
+                body: { op },
+              });
+              toast(`已对 ${unit} 执行 ${op}`);
+              closeModal();
+              if (onChanged) await onChanged();
+            } catch (err) {
+              errEl.textContent = err.message;
+              btn.disabled = false;
+            }
+          };
+        });
+
+        const saveUnit = async (restartAfter) => {
+          errEl.textContent = "";
+          try {
+            await api(`${apiBase}/units/${encodeURIComponent(unit)}`, {
+              method: "PUT",
+              body: {
+                content: editorEl.value,
+                enable: false,
+                start: restartAfter,
+              },
+            });
+            toast(restartAfter ? `已保存并重启 ${unit}` : `已保存并重载 ${unit}`);
+            closeModal();
+            if (onChanged) await onChanged();
+          } catch (err) {
+            errEl.textContent = err.message;
+          }
+        };
+
+        const saveOnlyBtn = document.getElementById("sd-save-only");
+        const saveRestartBtn = document.getElementById("sd-save-restart");
+        if (saveOnlyBtn) saveOnlyBtn.onclick = () => saveUnit(false);
+        if (saveRestartBtn) saveRestartBtn.onclick = () => saveUnit(true);
+
+        const delBtn = document.getElementById("sd-delete-unit");
+        if (delBtn) {
+          delBtn.onclick = async () => {
+            const ok = await confirmModal({
+              title: "删除自定义服务",
+              message: `确认停止、禁用并删除自定义服务文件 ${unit}？此操作不可撤销。`,
+              confirmText: "确认删除",
+              danger: true,
+            });
+            if (!ok) return;
+            try {
+              await api(`${apiBase}/units/${encodeURIComponent(unit)}`, { method: "DELETE" });
+              toast(`已删除自定义服务 ${unit}`);
+              closeModal();
+              if (onChanged) await onChanged();
+            } catch (err) {
+              errEl.textContent = err.message;
+            }
+          };
+        }
+      },
+    }
+  );
+}
+
+function openCreateSystemdUnitModal({ apiBase, scope, defaultCwd, defaultUser, onSaved }) {
+  let mode = "wizard"; // wizard | raw
+  let rawTouched = false;
+
+  const initialIni = buildSystemdIni({
+    description: "",
+    execStart: "",
+    workingDirectory: defaultCwd || "",
+    user: scope === "system" ? defaultUser || "" : "",
+    restart: "on-failure",
+    restartSec: 3,
+    envLines: "",
+    scope,
+  });
+
+  openModal(
+    scope === "user" ? "新建用户级 Systemd 服务" : "新建系统级 Systemd 服务",
+    `
+      <div class="row-between" style="margin-bottom:12px;gap:8px;flex-wrap:wrap">
+        <div class="tabs" style="margin:0;border-bottom:none">
+          <button class="tab-btn active" id="sdu-tab-wiz">可视化向导</button>
+          <button class="tab-btn" id="sdu-tab-raw">原始 .service 编辑</button>
+        </div>
+        <span class="small muted mono">${scope === "user" ? "~/.config/systemd/user/" : "/etc/systemd/system/"}</span>
+      </div>
+
+      <div class="field">
+        <label>服务名称 <span class="muted small">（自动补全 .service 后缀）</span></label>
+        <input id="sdu-name" class="mono" placeholder="例如 my-api 或 worker-bot.service" />
+      </div>
+
+      <div id="sdu-wiz-pane">
+        <div class="field">
+          <label>服务描述 (Description)</label>
+          <input id="sdu-desc" placeholder="例如 My Background API Server" />
+        </div>
+        <div class="field">
+          <label>启动命令 (ExecStart) <span class="muted small">（建议使用绝对路径）</span></label>
+          <input id="sdu-exec" class="mono" placeholder="例如 /usr/bin/python3 -m http.server 20105" />
+        </div>
+        <div class="grid-2">
+          <div class="field">
+            <label>工作目录 (WorkingDirectory)</label>
+            <input id="sdu-cwd" class="mono" value="${esc(defaultCwd || "")}" placeholder="/path/to/app" />
+          </div>
+          ${
+            scope === "system"
+              ? `<div class="field">
+                   <label>运行用户 (User，留空为 root)</label>
+                   <input id="sdu-user" class="mono" value="${esc(defaultUser || "")}" placeholder="可选，例如 www-data" />
+                 </div>`
+              : `<div class="field">
+                   <label>重启延迟 (RestartSec)</label>
+                   <input id="sdu-rsec" type="number" min="0" max="300" value="3" />
+                 </div>`
+          }
+        </div>
+        <div class="grid-2">
+          <div class="field">
+            <label>重启策略 (Restart)</label>
+            <select id="sdu-restart">
+              <option value="on-failure" selected>on-failure（异常退出时重启）</option>
+              <option value="always">always（总是自动拉起）</option>
+              <option value="no">no（不自动重启）</option>
+            </select>
+          </div>
+          ${
+            scope === "system"
+              ? `<div class="field">
+                   <label>重启延迟 (RestartSec)</label>
+                   <input id="sdu-rsec" type="number" min="0" max="300" value="3" />
+                 </div>`
+              : `<div class="field">
+                   <label>说明</label>
+                   <div class="small muted" style="padding-top:9px">默认挂载到 <code>default.target</code></div>
+                 </div>`
+          }
+        </div>
+        <div class="field">
+          <label>环境变量 <span class="muted small">（每行一个 KEY=VALUE）</span></label>
+          <textarea id="sdu-env" class="mono" rows="3" placeholder="PORT=20105&#10;NODE_ENV=production"></textarea>
+        </div>
+      </div>
+
+      <div id="sdu-raw-pane" class="hidden">
+        <div class="field">
+          <label>Unit 文件内容 (.service)</label>
+          <textarea id="sdu-raw" class="unit-editor-area">${esc(initialIni)}</textarea>
+        </div>
+      </div>
+
+      <div class="row" style="gap:16px;margin:8px 0">
+        <label style="display:inline-flex;align-items:center;gap:6px;margin:0;cursor:pointer">
+          <input type="checkbox" id="sdu-enable" checked style="width:auto" /> 设为开机自启 (enable)
+        </label>
+        <label style="display:inline-flex;align-items:center;gap:6px;margin:0;cursor:pointer">
+          <input type="checkbox" id="sdu-start" checked style="width:auto" /> 保存后立即启动 (start)
+        </label>
+      </div>
+      <div id="sdu-err" class="small" style="color:var(--danger);min-height:18px"></div>
+      <div class="row-end" style="margin-top:8px">
+        <button class="btn" id="sdu-cancel">取消</button>
+        <button class="btn btn-primary" id="sdu-submit">保存并应用</button>
+      </div>
+    `,
+    {
+      size: "modal-lg",
+      onMount: () => {
+        const wizPane = document.getElementById("sdu-wiz-pane");
+        const rawPane = document.getElementById("sdu-raw-pane");
+        const tabWiz = document.getElementById("sdu-tab-wiz");
+        const tabRaw = document.getElementById("sdu-tab-raw");
+        const rawEl = document.getElementById("sdu-raw");
+        const errEl = document.getElementById("sdu-err");
+
+        const syncWizardToRaw = () => {
+          if (rawTouched) return;
+          rawEl.value = buildSystemdIni({
+            description: document.getElementById("sdu-desc").value.trim(),
+            execStart: document.getElementById("sdu-exec").value.trim(),
+            workingDirectory: document.getElementById("sdu-cwd").value.trim(),
+            user: document.getElementById("sdu-user")?.value.trim() || "",
+            restart: document.getElementById("sdu-restart").value,
+            restartSec: Number(document.getElementById("sdu-rsec").value || 3),
+            envLines: document.getElementById("sdu-env").value,
+            scope,
+          });
+        };
+
+        ["sdu-desc", "sdu-exec", "sdu-cwd", "sdu-user", "sdu-restart", "sdu-rsec", "sdu-env"].forEach(
+          (id) => {
+            const el = document.getElementById(id);
+            if (el) {
+              el.oninput = syncWizardToRaw;
+              el.onchange = syncWizardToRaw;
+            }
+          }
+        );
+        rawEl.oninput = () => { rawTouched = true; };
+
+        tabWiz.onclick = () => {
+          mode = "wizard";
+          tabWiz.classList.add("active");
+          tabRaw.classList.remove("active");
+          wizPane.classList.remove("hidden");
+          rawPane.classList.add("hidden");
+        };
+        tabRaw.onclick = () => {
+          syncWizardToRaw();
+          mode = "raw";
+          tabRaw.classList.add("active");
+          tabWiz.classList.remove("active");
+          rawPane.classList.remove("hidden");
+          wizPane.classList.add("hidden");
+        };
+
+        document.getElementById("sdu-cancel").onclick = closeModal;
+        document.getElementById("sdu-submit").onclick = async () => {
+          errEl.textContent = "";
+          let unitName = document.getElementById("sdu-name").value.trim();
+          if (!unitName) {
+            errEl.textContent = "请输入服务名称";
+            return;
+          }
+          if (!unitName.includes(".")) unitName += ".service";
+          if (mode === "wizard") {
+            const execVal = document.getElementById("sdu-exec").value.trim();
+            if (!execVal) {
+              errEl.textContent = "请填写启动命令 (ExecStart)，或切换到原始编辑模式";
+              return;
+            }
+            rawTouched = false;
+            syncWizardToRaw();
+          }
+          const btn = document.getElementById("sdu-submit");
+          btn.disabled = true;
+          btn.textContent = "保存中…";
+          try {
+            await api(`${apiBase}/units/${encodeURIComponent(unitName)}`, {
+              method: "PUT",
+              body: {
+                content: rawEl.value,
+                enable: document.getElementById("sdu-enable").checked,
+                start: document.getElementById("sdu-start").checked,
+              },
+            });
+            closeModal();
+            toast(`已创建并应用服务 ${unitName}`);
+            if (onSaved) await onSaved();
+          } catch (err) {
+            errEl.textContent = err.message;
+            btn.disabled = false;
+            btn.textContent = "保存并应用";
+          }
+        };
+      },
+    }
+  );
+}
+
+async function viewSystemd(main, { scope = "user" } = {}) {
+  if (state.systemdScope !== scope) {
+    state.systemdScope = scope;
+    state.systemdFilter = "all";
+    state.systemdQuery = "";
+  }
+  const isUserScope = scope === "user";
+  const apiBase = isUserScope
+    ? `/api/users/${targetSlug()}/systemd`
+    : "/api/admin/systemd";
+
+  const data = await api(
+    `${apiBase}?include_transient=${state.systemdIncludeTransient ? "true" : "false"}`
+  );
+  const units = data.units || [];
+  const summary = data.summary || {
+    total: units.length,
+    active: 0,
+    failed: 0,
+    inactive: 0,
+    custom: 0,
+    enabled: 0,
+  };
+  const activeUser = state.targetProfile || state.me;
+
+  const pageTitle = isUserScope ? "用户级服务管理" : "宿主机系统服务";
+  const pageSub = isUserScope
+    ? `管理 ${esc(data.username || activeUser.username)} 的 systemctl --user 服务（目录 ${esc(data.custom_dir || "~/.config/systemd/user")}）`
+    : `管理宿主机全局 systemctl 服务（自定义目录 ${esc(data.custom_dir || "/etc/systemd/system")}，核心系统服务已自动保护）`;
+
+  main.innerHTML = `
+    <div class="page-head">
+      <div>
+        <div class="row" style="gap:10px;flex-wrap:wrap">
+          <h1>${pageTitle}</h1>
+          ${
+            isUserScope
+              ? `<span class="badge ${data.linger ? "badge-success badge-dot" : "badge-warning badge-dot"}">
+                   ${data.linger ? "Linger 已开启" : "Linger 未开启"}
+                 </span>`
+              : `<span class="badge badge-info">管理员 · 系统级</span>`
+          }
+        </div>
+        <div class="page-sub">${pageSub}</div>
+      </div>
+      <div class="row" style="flex-wrap:wrap;gap:8px">
+        ${
+          isUserScope && isAdmin() && !state.impersonate
+            ? `<button class="btn" id="sd-jump-sys">宿主机系统服务 →</button>`
+            : !isUserScope
+              ? `<button class="btn" id="sd-jump-user">← 我的用户服务</button>`
+              : ""
+        }
+        ${
+          isUserScope
+            ? `<button class="btn" id="sd-toggle-linger">${data.linger ? "关闭 Linger" : "开启 Linger"}</button>`
+            : ""
+        }
+        <button class="btn" id="sd-daemon-reload">daemon-reload</button>
+        <button class="btn btn-primary" id="sd-new-unit">+ 新建服务</button>
+      </div>
+    </div>
+
+    ${
+      isUserScope && data.bus_active === false
+        ? `<div class="card" style="border-color:var(--warning);background:var(--warning-bg)">
+             <div class="row-between" style="gap:12px;flex-wrap:wrap">
+               <div>
+                 <div style="font-weight:700">当前用户的 systemd --user 会话尚未启动</div>
+                 <div class="small muted">开启 Linger 后可自动拉起用户 systemd 实例，使服务在退出 SSH 后保持后台常驻。</div>
+               </div>
+               <button class="btn btn-primary" id="sd-init-linger">立即开启 Linger 并启动</button>
+             </div>
+           </div>`
+        : ""
+    }
+
+    <div class="systemd-kpi-grid">
+      <button class="systemd-kpi ${state.systemdFilter === "all" ? "active" : ""}" data-sdf="all">
+        <div class="systemd-kpi-label">全部服务</div>
+        <div class="systemd-kpi-val tabular">${summary.total}</div>
+      </button>
+      <button class="systemd-kpi ${state.systemdFilter === "active" ? "active" : ""}" data-sdf="active">
+        <div class="systemd-kpi-label">运行中 (active)</div>
+        <div class="systemd-kpi-val tabular" style="color:var(--success)">${summary.active}</div>
+      </button>
+      <button class="systemd-kpi ${state.systemdFilter === "failed" ? "active" : ""}" data-sdf="failed">
+        <div class="systemd-kpi-label">异常失败 (failed)</div>
+        <div class="systemd-kpi-val tabular" style="color:${summary.failed > 0 ? "var(--danger)" : "var(--text)"}">${summary.failed}</div>
+      </button>
+      <button class="systemd-kpi ${state.systemdFilter === "custom" ? "active" : ""}" data-sdf="custom">
+        <div class="systemd-kpi-label">自定义单元</div>
+        <div class="systemd-kpi-val tabular" style="color:var(--primary)">${summary.custom}</div>
+      </button>
+    </div>
+
+    <div class="card">
+      <div class="systemd-toolbar" style="margin-bottom:14px">
+        <div class="systemd-filter-pills">
+          ${[
+            ["all", "全部"],
+            ["active", "运行中"],
+            ["inactive", "未运行"],
+            ["failed", "失败"],
+            ["enabled", "开机自启"],
+            ["custom", "自定义"],
+          ]
+            .map(
+              ([k, lbl]) =>
+                `<button class="btn btn-sm ${state.systemdFilter === k ? "btn-primary" : ""}" data-sdf="${k}">${lbl}</button>`
+            )
+            .join("")}
+        </div>
+        <div class="row" style="gap:10px;flex-wrap:wrap">
+          <label class="small muted" style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;margin:0">
+            <input type="checkbox" id="sd-inc-trans" ${state.systemdIncludeTransient ? "checked" : ""} style="width:auto" />
+            显示瞬态单元
+          </label>
+          <input id="sd-search" placeholder="搜索服务名或描述…" value="${esc(state.systemdQuery)}" style="width:220px" />
+          <button class="btn btn-sm" id="sd-refresh">刷新</button>
+        </div>
+      </div>
+
+      <div class="table-wrap" id="sd-table-wrap"></div>
+    </div>
+  `;
+
+  const tableWrap = document.getElementById("sd-table-wrap");
+
+  const renderTable = () => {
+    const q = (state.systemdQuery || "").trim().toLowerCase();
+    const f = state.systemdFilter;
+    const filtered = units.filter((u) => {
+      if (f === "active" && u.active_state !== "active") return false;
+      if (f === "failed" && u.active_state !== "failed") return false;
+      if (f === "inactive" && (u.active_state === "active" || u.active_state === "failed")) return false;
+      if (f === "enabled" && u.unit_file_state !== "enabled") return false;
+      if (f === "custom" && !u.is_custom) return false;
+      if (q) {
+        const hay = `${u.unit} ${u.description || ""} ${u.fragment_path || ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    if (!filtered.length) {
+      tableWrap.innerHTML = `<div class="muted small" style="padding:28px;text-align:center">当前筛选条件下暂无匹配服务</div>`;
+      return;
+    }
+
+    tableWrap.innerHTML = `
+      <table>
+        <thead>
+          <tr>
+            <th>服务单元</th>
+            <th>状态</th>
+            <th>PID / 内存</th>
+            <th>自启状态</th>
+            <th style="text-align:right">操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${filtered
+            .map((u) => {
+              const running = u.active_state === "active";
+              return `
+                <tr>
+                  <td>
+                    <div class="unit-title-cell">
+                      <div class="unit-name-row">
+                        <span class="mono" style="font-weight:700">${esc(u.unit)}</span>
+                        ${u.is_custom ? `<span class="badge badge-info">自定义</span>` : ""}
+                        ${u.is_critical ? `<span class="badge badge-warning">受保护</span>` : ""}
+                        ${u.transient ? `<span class="badge">瞬态</span>` : ""}
+                      </div>
+                      ${u.description ? `<div class="unit-desc" title="${esc(u.description)}">${esc(u.description)}</div>` : ""}
+                    </div>
+                  </td>
+                  <td>${systemdStateBadge(u)}</td>
+                  <td class="mono small tabular">
+                    <div>${u.main_pid ? `PID ${u.main_pid}` : "-"}</div>
+                    <div class="muted">${u.memory_bytes ? fmtBytes(u.memory_bytes) : "-"}</div>
+                  </td>
+                  <td>${systemdBootBadge(u.unit_file_state) || `<span class="muted small">-</span>`}</td>
+                  <td style="text-align:right;white-space:nowrap">
+                    <div class="row-end" style="gap:5px;flex-wrap:wrap">
+                      ${
+                        running
+                          ? `<button class="btn btn-sm" data-sd-act="restart" data-unit="${esc(u.unit)}" ${u.is_self_locked ? 'disabled title="核心守护进程不可在面板重启"' : ""}>重启</button>
+                             <button class="btn btn-sm btn-danger" data-sd-act="stop" data-unit="${esc(u.unit)}" ${u.is_critical ? 'disabled title="受保护的关键系统服务不可停止"' : ""}>停止</button>`
+                          : `<button class="btn btn-sm btn-primary" data-sd-act="start" data-unit="${esc(u.unit)}" ${u.is_self_locked ? "disabled" : ""}>启动</button>`
+                      }
+                      <button class="btn btn-sm" data-sd-logs="${esc(u.unit)}">日志</button>
+                      <button class="btn btn-sm" data-sd-inspect="${esc(u.unit)}">${u.editable ? "编辑" : "详情"}</button>
+                    </div>
+                  </td>
+                </tr>
+              `;
+            })
+            .join("")}
+        </tbody>
+      </table>
+    `;
+
+    tableWrap.querySelectorAll("[data-sd-act]").forEach((btn) => {
+      btn.onclick = async () => {
+        const op = btn.dataset.sdAct;
+        const unit = btn.dataset.unit;
+        if (op === "stop" && !isUserScope) {
+          const ok = await confirmModal({
+            title: "停止系统服务",
+            message: `确认停止宿主机系统服务 ${unit}？`,
+            confirmText: "确认停止",
+            danger: true,
+          });
+          if (!ok) return;
+        }
+        btn.disabled = true;
+        try {
+          await api(`${apiBase}/units/${encodeURIComponent(unit)}/action`, {
+            method: "POST",
+            body: { op },
+          });
+          toast(`已对 ${unit} 执行 ${op}`);
+          await viewSystemd(main, { scope });
+        } catch (err) {
+          toast(err.message, "err");
+          btn.disabled = false;
+        }
+      };
+    });
+
+    tableWrap.querySelectorAll("[data-sd-logs]").forEach((btn) => {
+      btn.onclick = () => openSystemdLogsModal({ apiBase, unit: btn.dataset.sdLogs, scope });
+    });
+
+    tableWrap.querySelectorAll("[data-sd-inspect]").forEach((btn) => {
+      btn.onclick = () =>
+        openSystemdInspectModal({
+          apiBase,
+          unit: btn.dataset.sdInspect,
+          scope,
+          onChanged: () => viewSystemd(main, { scope }),
+        });
+    });
+  };
+
+  renderTable();
+
+  main.querySelectorAll("[data-sdf]").forEach((btn) => {
+    btn.onclick = () => {
+      state.systemdFilter = btn.dataset.sdf;
+      main.querySelectorAll(".systemd-kpi").forEach((el) =>
+        el.classList.toggle("active", el.dataset.sdf === state.systemdFilter)
+      );
+      main.querySelectorAll(".systemd-filter-pills [data-sdf]").forEach((el) =>
+        el.classList.toggle("btn-primary", el.dataset.sdf === state.systemdFilter)
+      );
+      renderTable();
+    };
+  });
+
+  document.getElementById("sd-search").oninput = (e) => {
+    state.systemdQuery = e.target.value;
+    renderTable();
+  };
+  document.getElementById("sd-inc-trans").onchange = async (e) => {
+    state.systemdIncludeTransient = e.target.checked;
+    await viewSystemd(main, { scope });
+  };
+  document.getElementById("sd-refresh").onclick = () => viewSystemd(main, { scope });
+  document.getElementById("sd-daemon-reload").onclick = async () => {
+    try {
+      await api(`${apiBase}/daemon-reload`, { method: "POST" });
+      toast("已完成 daemon-reload");
+      await viewSystemd(main, { scope });
+    } catch (err) {
+      toast(err.message, "err");
+    }
+  };
+  document.getElementById("sd-new-unit").onclick = () =>
+    openCreateSystemdUnitModal({
+      apiBase,
+      scope,
+      defaultCwd: isUserScope ? activeUser.home_dir || "" : "/opt",
+      defaultUser: isUserScope ? activeUser.username : "",
+      onSaved: () => viewSystemd(main, { scope }),
+    });
+
+  const jumpSys = document.getElementById("sd-jump-sys");
+  if (jumpSys) jumpSys.onclick = () => navigateTo("admin-systemd");
+  const jumpUser = document.getElementById("sd-jump-user");
+  if (jumpUser) jumpUser.onclick = () => navigateTo("systemd");
+
+  const doLinger = async (enabled) => {
+    try {
+      await api(`${apiBase}/linger`, { method: "POST", body: { enabled } });
+      toast(enabled ? "已开启 Linger 并启动用户 systemd" : "已关闭 Linger");
+      await viewSystemd(main, { scope });
+    } catch (err) {
+      toast(err.message, "err");
+    }
+  };
+  const toggleLingerBtn = document.getElementById("sd-toggle-linger");
+  if (toggleLingerBtn) toggleLingerBtn.onclick = () => doLinger(!data.linger);
+  const initLingerBtn = document.getElementById("sd-init-linger");
+  if (initLingerBtn) initLingerBtn.onclick = () => doLinger(true);
 }
 
 /* Boot */

@@ -20,9 +20,22 @@ from shared.validators import (
     validate_pem_bundle,
     validate_port,
     validate_port_block,
+    validate_journal_lines,
+    validate_journal_priority,
+    validate_journal_since,
+    validate_screen_command,
+    validate_screen_cwd,
+    validate_screen_name,
+    validate_screen_send_text,
+    validate_screen_session_id,
     validate_ssh_pubkey_line,
     validate_subdomain_label,
     validate_subnet_cidr,
+    validate_systemd_op,
+    validate_systemd_scope,
+    validate_systemd_unit,
+    validate_systemd_unit_content,
+    validate_terminal_size,
     validate_username,
 )
 
@@ -230,3 +243,71 @@ def test_agy_version_validators():
 
     ordered = ["1.5.9-rc1", "1.5.9", "1.5.31", "1.5.32", "2.0.0"]
     assert sorted(reversed(ordered), key=parse_agy_version_key) == ordered
+
+
+def test_screen_and_terminal_validators():
+    assert validate_screen_name("dev-01.main") == "dev-01.main"
+    for bad in ["", "-bad", "a b", "../x", "a/b", "."]:
+        with pytest.raises(ValidationError):
+            validate_screen_name(bad)
+
+    assert validate_screen_session_id("12345.dev-01") == "12345.dev-01"
+    assert validate_screen_session_id("dev_01") == "dev_01"
+    for bad in ["", "../etc", "1234.a/b", "bad name", "-S"]:
+        with pytest.raises(ValidationError):
+            validate_screen_session_id(bad)
+
+    assert validate_screen_cwd("", home_dir="/mnt/data/home/alice") == "/mnt/data/home/alice"
+    assert validate_screen_cwd("~", home_dir="/mnt/data/home/alice") == "/mnt/data/home/alice"
+    assert validate_screen_cwd("~/proj", home_dir="/mnt/data/home/alice") == "/mnt/data/home/alice/proj"
+    assert validate_screen_cwd("/opt/app", home_dir="/mnt/data/home/alice") == "/opt/app"
+    with pytest.raises(ValidationError):
+        validate_screen_cwd("/opt/\x00bad", home_dir="/mnt/data/home/alice")
+
+    assert validate_screen_command("python3 app.py") == "python3 app.py"
+    with pytest.raises(ValidationError):
+        validate_screen_command("line1\nline2")
+
+    assert validate_screen_send_text("\x03") == "\x03"
+    with pytest.raises(ValidationError):
+        validate_screen_send_text("bad\x00input")
+
+    assert validate_terminal_size(120, 36) == (120, 36)
+    for bad_c, bad_r in [(10, 36), (500, 36), (120, 2), (True, 36)]:
+        with pytest.raises(ValidationError):
+            validate_terminal_size(bad_c, bad_r)
+
+
+def test_systemd_and_journal_validators():
+    assert validate_systemd_scope("user") == "user"
+    assert validate_systemd_scope("system") == "system"
+    with pytest.raises(ValidationError):
+        validate_systemd_scope("global")
+
+    assert validate_systemd_unit("myapp") == "myapp.service"
+    assert validate_systemd_unit("myapp.service") == "myapp.service"
+    assert validate_systemd_unit("app@8080.service") == "app@8080.service"
+    for bad in ["", "../evil.service", "foo.timer", "getty@.service", "-bad.service", "a/b.service"]:
+        with pytest.raises(ValidationError):
+            validate_systemd_unit(bad)
+
+    for op in ["start", "stop", "restart", "reload", "enable", "disable", "reset-failed", "daemon-reload"]:
+        assert validate_systemd_op(op) == op
+    with pytest.raises(ValidationError):
+        validate_systemd_op("mask")
+
+    valid_ini = "[Unit]\nDescription=Demo\n\n[Service]\nExecStart=/bin/true\n"
+    assert validate_systemd_unit_content(valid_ini).endswith("\n")
+    for bad_ini in ["", "just plain text", "[Service]\nExecStart=/bin/true\x00"]:
+        with pytest.raises(ValidationError):
+            validate_systemd_unit_content(bad_ini)
+
+    assert validate_journal_lines(200) == 200
+    with pytest.raises(ValidationError):
+        validate_journal_lines(5000)
+    assert validate_journal_since("1 hour ago") == "1 hour ago"
+    with pytest.raises(ValidationError):
+        validate_journal_since("--evil")
+    assert validate_journal_priority("err") == "err"
+    with pytest.raises(ValidationError):
+        validate_journal_priority("fatal")

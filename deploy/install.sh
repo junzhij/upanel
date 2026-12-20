@@ -74,7 +74,7 @@ if [[ "${CLI_SKIP_APT}" != "true" ]]; then
     echo "==> Installing host prerequisites"
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -qq
-    apt-get install -y -qq slirp4netns systemd-container certbot openssl uidmap dbus-user-session ca-certificates
+    apt-get install -y -qq slirp4netns systemd-container certbot openssl uidmap dbus-user-session ca-certificates screen
 fi
 
 if ! command -v docker >/dev/null 2>&1; then

@@ -442,6 +442,126 @@ class MockWorker:
             obj = json.loads(p["content_json"])
             self.agy_settings[p["username"]] = obj
             return {"username": p["username"], "settings": obj, "raw": json.dumps(obj, indent=2) + "\n"}
+        if action == "screen.list":
+            uname = p["username"]
+            sess = list(getattr(self, "screen_sessions", {}).get(uname, []))
+            return {
+                "username": uname,
+                "installed": True,
+                "linger": True,
+                "home_dir": f"/mnt/data/home/{uname}",
+                "sessions": sess,
+            }
+        if action == "screen.create":
+            uname = p["username"]
+            name = p["name"]
+            store = getattr(self, "screen_sessions", None)
+            if store is None:
+                store = {}
+                self.screen_sessions = store
+            items = store.setdefault(uname, [])
+            item = {
+                "id": f"{5000 + len(items)}.{name}",
+                "pid": 5000 + len(items),
+                "name": name,
+                "state": "detached",
+                "state_label": "Detached",
+                "created_at": "12/20/26 10:00:00",
+                "uptime_sec": 1,
+                "rss_bytes": 4096000,
+                "cwd": p.get("cwd") or f"/mnt/data/home/{uname}",
+                "foreground_cmd": p.get("command") or "/bin/bash -l",
+                "child_count": 1,
+            }
+            items.append(item)
+            return {"created": True, "name": name, "session": item, "sessions": list(items)}
+        if action == "screen.kill":
+            uname = p["username"]
+            sid = p["session"]
+            store = getattr(self, "screen_sessions", {})
+            store[uname] = [s for s in store.get(uname, []) if sid not in (s["id"], s["name"])]
+            return {"killed": True, "session": sid}
+        if action == "screen.detach":
+            return {"detached": True, "session": p["session"]}
+        if action == "screen.send":
+            return {"sent": True, "session": p["session"], "bytes": len(p["text"])}
+        if action == "screen.capture":
+            return {"session": p["session"], "lines": p.get("lines", 200), "content": "mock screen output"}
+        if action == "screen.wipe":
+            return {"wiped": True, "output": "", "sessions": []}
+        if action == "systemd.list":
+            sc = p["scope"]
+            key = ("user", p.get("username")) if sc == "user" else ("system", None)
+            store = getattr(self, "sd_units", {})
+            units = list(store.get(key, []))
+            return {
+                "scope": sc,
+                "username": p.get("username"),
+                "linger": True,
+                "bus_active": True,
+                "custom_dir": "/etc/systemd/system" if sc == "system" else f"/mnt/data/home/{p.get('username')}/.config/systemd/user",
+                "summary": {"total": len(units), "active": sum(1 for u in units if u["active_state"] == "active"), "failed": 0, "inactive": 0, "custom": len(units), "enabled": len(units)},
+                "units": units,
+            }
+        if action == "systemd.save_unit":
+            sc = p["scope"]
+            key = ("user", p.get("username")) if sc == "user" else ("system", None)
+            store = getattr(self, "sd_units", None)
+            if store is None:
+                store = {}
+                self.sd_units = store
+            rec = {
+                "unit": p["unit"],
+                "description": "Custom",
+                "load_state": "loaded",
+                "active_state": "active" if p.get("start") else "inactive",
+                "sub_state": "running" if p.get("start") else "dead",
+                "unit_file_state": "enabled" if p.get("enable") else "disabled",
+                "main_pid": 7777 if p.get("start") else None,
+                "memory_bytes": 2048000 if p.get("start") else None,
+                "active_since": "",
+                "fragment_path": f"/custom/{p['unit']}",
+                "transient": False,
+                "is_custom": True,
+                "editable": True,
+                "deletable": True,
+                "is_critical": False,
+                "is_self_locked": False,
+                "_content": p["content"],
+            }
+            cur = [u for u in store.get(key, []) if u["unit"] != p["unit"]]
+            cur.append(rec)
+            store[key] = cur
+            return {"saved": True, "scope": sc, "unit": p["unit"], "path": rec["fragment_path"], "applied": []}
+        if action == "systemd.inspect":
+            sc = p["scope"]
+            key = ("user", p.get("username")) if sc == "user" else ("system", None)
+            cur = getattr(self, "sd_units", {}).get(key, [])
+            rec = next((u for u in cur if u["unit"] == p["unit"]), None)
+            return {
+                "scope": sc,
+                "unit": p["unit"],
+                "record": rec or {"unit": p["unit"], "active_state": "inactive"},
+                "properties": {},
+                "content": rec.get("_content", "") if rec else "",
+                "is_custom": bool(rec),
+                "editable": bool(rec),
+                "deletable": bool(rec),
+                "is_critical": False,
+                "is_self_locked": False,
+            }
+        if action == "systemd.action":
+            return {"ok": True, "scope": p["scope"], "op": p["op"], "unit": p.get("unit")}
+        if action == "systemd.logs":
+            return {"scope": p["scope"], "unit": p["unit"], "lines": p.get("lines", 200), "content": "log line 1"}
+        if action == "systemd.delete_unit":
+            sc = p["scope"]
+            key = ("user", p.get("username")) if sc == "user" else ("system", None)
+            store = getattr(self, "sd_units", {})
+            store[key] = [u for u in store.get(key, []) if u["unit"] != p["unit"]]
+            return {"deleted": True, "scope": sc, "unit": p["unit"]}
+        if action == "systemd.linger":
+            return {"username": p["username"], "enabled": bool(p["enabled"]), "linger": bool(p["enabled"]), "bus_active": True}
         raise AssertionError(f"Unhandled mock action: {action}")
 
     async def acall(self, action: str, params: dict[str, Any] | None = None, *, timeout: float = 30.0) -> Any:
@@ -1091,3 +1211,210 @@ def test_telemetry_dashboard_and_grafana_api_flow(env):
     assert rot["export_token"] != tok1
     assert anon.get("/api/grafana", headers=bh).status_code == 401
     assert anon.get("/api/grafana", headers={"Authorization": f"Bearer {rot['export_token']}"}).status_code == 200
+
+
+def test_terminal_screen_and_dual_scope_systemd_api(env):
+    app, _worker, _settings = env
+    admin, ah = _login(app, "opsadmin", "AdminPass123!")
+
+    cr = admin.post("/api/admin/users", headers=ah, json={"username": "alice"}).json()
+    alice = TestClient(app)
+    act = alice.post(
+        "/api/auth/activate",
+        json={"token": cr["activation_token"], "password": "AlicePassword99!"},
+    ).json()
+    al_h = {"X-CSRF-Token": act["csrf_token"]}
+
+    # Screen persistent session lifecycle for alice
+    s_init = alice.get("/api/users/me/terminal/sessions")
+    assert s_init.status_code == 200
+    assert s_init.json()["sessions"] == []
+
+    s_new = alice.post(
+        "/api/users/me/terminal/sessions",
+        headers=al_h,
+        json={"name": "train", "cwd": "~", "command": "python3 train.py"},
+    )
+    assert s_new.status_code == 200, s_new.text
+    sid = s_new.json()["session"]["id"]
+
+    # CSRF-protected WS ticket
+    t_no_csrf = alice.post("/api/users/me/terminal/ws-ticket", json={"session": sid})
+    assert t_no_csrf.status_code == 403
+    t_ok = alice.post("/api/users/me/terminal/ws-ticket", headers=al_h, json={"session": sid})
+    assert t_ok.status_code == 200
+    assert t_ok.json()["ticket"]
+
+    # Capture, send, detach, kill
+    assert "mock screen output" in alice.get(f"/api/users/me/terminal/sessions/{sid}/capture").json()["content"]
+    assert alice.post(f"/api/users/me/terminal/sessions/{sid}/send", headers=al_h, json={"text": "ls"}).status_code == 200
+    assert alice.post(f"/api/users/me/terminal/sessions/{sid}/detach", headers=al_h).status_code == 200
+    assert alice.delete(f"/api/users/me/terminal/sessions/{sid}", headers=al_h).status_code == 200
+    assert alice.get("/api/users/me/terminal/sessions").json()["sessions"] == []
+
+    # Regular user cannot access another user's terminal or admin systemd
+    assert alice.get("/api/users/opsadmin/terminal/sessions").status_code == 403
+    assert alice.get("/api/admin/systemd").status_code == 403
+
+    # User-level systemd lifecycle for alice
+    u_save = alice.put(
+        "/api/users/me/systemd/units/mybot",
+        headers=al_h,
+        json={
+            "content": "[Unit]\nDescription=Bot\n[Service]\nExecStart=/usr/bin/python3 bot.py\n",
+            "enable": True,
+            "start": True,
+        },
+    )
+    assert u_save.status_code == 200, u_save.text
+    assert u_save.json()["unit"] == "mybot.service"
+    assert len(alice.get("/api/users/me/systemd").json()["units"]) == 1
+    assert alice.get("/api/users/me/systemd/units/mybot.service").json()["editable"] is True
+    assert alice.post("/api/users/me/systemd/units/mybot.service/action", headers=al_h, json={"op": "restart"}).status_code == 200
+    assert "log line 1" in alice.get("/api/users/me/systemd/units/mybot.service/logs").json()["content"]
+    assert alice.post("/api/users/me/systemd/linger", headers=al_h, json={"enabled": True}).status_code == 200
+    assert alice.post("/api/users/me/systemd/daemon-reload", headers=al_h).status_code == 200
+    assert alice.delete("/api/users/me/systemd/units/mybot.service", headers=al_h).status_code == 200
+
+    # Admin system-level systemd lifecycle
+    a_save = admin.put(
+        "/api/admin/systemd/units/custom-daemon.service",
+        headers=ah,
+        json={
+            "content": "[Unit]\nDescription=Daemon\n[Service]\nExecStart=/usr/local/bin/daemon\n",
+            "enable": True,
+            "start": True,
+        },
+    )
+    assert a_save.status_code == 200, a_save.text
+    assert len(admin.get("/api/admin/systemd").json()["units"]) == 1
+    assert admin.post("/api/admin/systemd/units/custom-daemon.service/action", headers=ah, json={"op": "reload"}).status_code == 200
+    assert admin.get("/api/admin/systemd/units/custom-daemon.service/logs").status_code == 200
+    assert admin.delete("/api/admin/systemd/units/custom-daemon.service", headers=ah).status_code == 200
+
+
+def test_terminal_websocket_bridge_roundtrip(tmp_path):
+    import base64
+    import socket
+    import threading
+    from shared.protocol import recv_frame, send_frame
+
+    sock_path = str(tmp_path / "stream_worker.sock")
+    token = "stream-test-token-0123456789"
+    received_frames = []
+
+    srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    srv.bind(sock_path)
+    srv.listen(2)
+
+    def _serve_one():
+        conn, _ = srv.accept()
+        with conn:
+            req = recv_frame(conn)
+            received_frames.append(req)
+            assert req["action"] == "terminal.attach"
+            assert req["token"] == token
+            send_frame(
+                conn,
+                {
+                    "id": req["id"],
+                    "ok": True,
+                    "result": {
+                        "attached": True,
+                        "session": req["params"]["session"],
+                        "name": "dev",
+                        "cols": req["params"]["cols"],
+                        "rows": req["params"]["rows"],
+                    },
+                    "error": None,
+                },
+            )
+            send_frame(
+                conn,
+                {
+                    "type": "output",
+                    "data": base64.b64encode("你好 screen\r\n".encode("utf-8")).decode("ascii"),
+                },
+            )
+            while True:
+                msg = recv_frame(conn)
+                received_frames.append(msg)
+                if msg.get("type") == "ping":
+                    send_frame(conn, {"type": "pong"})
+                elif msg.get("type") == "input":
+                    send_frame(conn, {"type": "output", "data": msg["data"]})
+                elif msg.get("type") == "detach":
+                    send_frame(conn, {"type": "exit", "code": 0})
+                    break
+
+    t = threading.Thread(target=_serve_one, daemon=True)
+    t.start()
+    try:
+        settings = Settings(
+            db_path=str(tmp_path / "ws.db"),
+            worker_sock=sock_path,
+            worker_token=token,
+            base_domain="example.com",
+            portal_fqdn="portal.example.com",
+            admin_user="opsadmin",
+            certbot_email="ops@example.com",
+            cookie_secure=False,
+        )
+        worker = MockWorker()
+        worker.socket_path = sock_path
+        worker.token = token
+        app = create_app(settings=settings, worker=worker)
+        now = utc_now()
+        with get_conn(settings.db_path) as conn:
+            conn.execute(
+                """
+                INSERT INTO users
+                    (username, display_name, email, role, status, is_existing_os,
+                     home_dir, port_start, port_end, password_hash, created_at, updated_at)
+                VALUES ('opsadmin', 'Ops Admin', 'ops@example.com', 'superadmin', 'active', 1,
+                        '/home/opsadmin', 20000, 20099, ?, ?, ?)
+                """,
+                (hash_password("AdminPass123!"), now, now),
+            )
+            conn.commit()
+
+        admin, ah = _login(app, "opsadmin", "AdminPass123!")
+        ticket = admin.post(
+            "/api/users/me/terminal/ws-ticket",
+            headers=ah,
+            json={"session": "4242.dev"},
+        ).json()["ticket"]
+
+        with admin.websocket_connect(
+            f"/api/users/me/terminal/ws?ticket={ticket}&cols=100&rows=30"
+        ) as ws:
+            ready = ws.receive_json()
+            assert ready["type"] == "ready"
+            assert ready["session"] == "4242.dev"
+
+            banner = ws.receive_json()
+            assert banner["type"] == "output"
+            assert base64.b64decode(banner["data"]).decode("utf-8") == "你好 screen\r\n"
+
+            ws.send_json({"type": "ping"})
+            assert ws.receive_json() == {"type": "pong"}
+
+            ws.send_json({"type": "resize", "cols": 140, "rows": 42})
+            ws.send_json({"type": "input", "data": "uname -a\r"})
+            echoed = ws.receive_json()
+            assert base64.b64decode(echoed["data"]).decode("utf-8") == "uname -a\r"
+
+            ws.send_json({"type": "detach"})
+            done = ws.receive_json()
+            assert done["type"] == "exit"
+
+        # Single-use ticket cannot be replayed
+        with pytest.raises(Exception):
+            with admin.websocket_connect(
+                f"/api/users/me/terminal/ws?ticket={ticket}&cols=100&rows=30"
+            ):
+                pass
+        assert any(f.get("type") == "resize" and f.get("cols") == 140 for f in received_frames)
+    finally:
+        srv.close()
+        t.join(timeout=2.0)

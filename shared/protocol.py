@@ -61,6 +61,21 @@ ALLOWED_ACTIONS = frozenset(
         "agy.versions.pull",
         "agy.versions.set_default",
         "agy.versions.remove",
+        "screen.list",
+        "screen.create",
+        "screen.kill",
+        "screen.detach",
+        "screen.send",
+        "screen.capture",
+        "screen.wipe",
+        "terminal.attach",
+        "systemd.list",
+        "systemd.inspect",
+        "systemd.action",
+        "systemd.logs",
+        "systemd.save_unit",
+        "systemd.delete_unit",
+        "systemd.linger",
     }
 )
 

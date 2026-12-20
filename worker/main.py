@@ -28,7 +28,9 @@ from worker import (
     handlers_docker,
     handlers_metrics,
     handlers_nginx,
+    handlers_screen,
     handlers_ssh,
+    handlers_systemd,
     handlers_user,
 )
 
@@ -273,6 +275,98 @@ def dispatch_request(cfg: WorkerConfig, req: dict[str, Any]) -> dict[str, Any]:
                 params.get("op"),
                 params.get("name", ""),
             )
+        elif action == "screen.list":
+            result = handlers_screen.screen_list(cfg, params.get("username"))
+        elif action == "screen.create":
+            result = handlers_screen.screen_create(
+                cfg,
+                params.get("username"),
+                params.get("name"),
+                cwd=params.get("cwd", ""),
+                command=params.get("command", ""),
+                keep_open=bool(params.get("keep_open", True)),
+                scrollback=params.get("scrollback", 10000),
+            )
+        elif action == "screen.kill":
+            result = handlers_screen.screen_kill(
+                cfg, params.get("username"), params.get("session")
+            )
+        elif action == "screen.detach":
+            result = handlers_screen.screen_detach(
+                cfg, params.get("username"), params.get("session")
+            )
+        elif action == "screen.send":
+            result = handlers_screen.screen_send(
+                cfg,
+                params.get("username"),
+                params.get("session"),
+                params.get("text"),
+                append_enter=bool(params.get("append_enter", True)),
+            )
+        elif action == "screen.capture":
+            result = handlers_screen.screen_capture(
+                cfg,
+                params.get("username"),
+                params.get("session"),
+                lines=params.get("lines", 200),
+            )
+        elif action == "screen.wipe":
+            result = handlers_screen.screen_wipe(cfg, params.get("username"))
+        elif action == "systemd.list":
+            result = handlers_systemd.systemd_list(
+                cfg,
+                scope=params.get("scope", "user"),
+                username=params.get("username"),
+                include_transient=bool(params.get("include_transient", False)),
+            )
+        elif action == "systemd.inspect":
+            result = handlers_systemd.systemd_inspect(
+                cfg,
+                scope=params.get("scope", "user"),
+                unit=params.get("unit"),
+                username=params.get("username"),
+            )
+        elif action == "systemd.action":
+            result = handlers_systemd.systemd_action(
+                cfg,
+                scope=params.get("scope", "user"),
+                op=params.get("op"),
+                unit=params.get("unit"),
+                username=params.get("username"),
+            )
+        elif action == "systemd.logs":
+            result = handlers_systemd.systemd_logs(
+                cfg,
+                scope=params.get("scope", "user"),
+                unit=params.get("unit"),
+                username=params.get("username"),
+                lines=params.get("lines", 200),
+                since=params.get("since", ""),
+                priority=params.get("priority", ""),
+            )
+        elif action == "systemd.save_unit":
+            result = handlers_systemd.systemd_save_unit(
+                cfg,
+                scope=params.get("scope", "user"),
+                unit=params.get("unit"),
+                content=params.get("content"),
+                username=params.get("username"),
+                enable=bool(params.get("enable", False)),
+                start=bool(params.get("start", False)),
+            )
+        elif action == "systemd.delete_unit":
+            result = handlers_systemd.systemd_delete_unit(
+                cfg,
+                scope=params.get("scope", "user"),
+                unit=params.get("unit"),
+                username=params.get("username"),
+            )
+        elif action == "systemd.linger":
+            result = handlers_systemd.systemd_linger(
+                cfg,
+                username=params.get("username"),
+                enabled=bool(params.get("enabled", True)),
+            )
         else:
             return {"id": req_id, "ok": False, "result": None, "error": "Unknown action"}
         return {"id": req_id, "ok": True, "result": result, "error": None}
@@ -309,6 +403,62 @@ class _RequestHandler(socketserver.BaseRequestHandler):
             except OSError:
                 pass
             return
+        if req.get("action") == "terminal.attach":
+            req_id = str(req.get("id", ""))
+            if not verify_token(req.get("token"), server.cfg.worker_token):
+                try:
+                    send_frame(
+                        self.request,
+                        {"id": req_id, "ok": False, "result": None, "error": "Unauthorized"},
+                    )
+                except OSError:
+                    pass
+                return
+            params = req.get("params") or {}
+            if not isinstance(params, dict):
+                try:
+                    send_frame(
+                        self.request,
+                        {
+                            "id": req_id,
+                            "ok": False,
+                            "result": None,
+                            "error": "params must be an object",
+                        },
+                    )
+                except OSError:
+                    pass
+                return
+            try:
+                handlers_screen.terminal_attach_stream(
+                    server.cfg, self.request, req_id, params
+                )
+            except ValidationError as exc:
+                LOG.warning("Validation error on terminal.attach: %s", exc)
+                try:
+                    self.request.setblocking(True)
+                    send_frame(
+                        self.request,
+                        {"id": req_id, "ok": False, "result": None, "error": str(exc)},
+                    )
+                except OSError:
+                    pass
+            except Exception as exc:
+                LOG.error(
+                    "Handler error on terminal.attach: %s\n%s",
+                    exc,
+                    traceback.format_exc(),
+                )
+                try:
+                    self.request.setblocking(True)
+                    send_frame(
+                        self.request,
+                        {"id": req_id, "ok": False, "result": None, "error": str(exc)},
+                    )
+                except OSError:
+                    pass
+            return
+
         resp = dispatch_request(server.cfg, req)
         try:
             send_frame(self.request, resp)

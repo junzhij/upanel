@@ -24,6 +24,8 @@ from web.app.routers import (
     metrics,
     routes,
     ssh_keys,
+    systemd_ops,
+    terminal,
 )
 from web.app.security import SlidingWindowRateLimiter
 from web.app.worker_client import WorkerClient
@@ -70,6 +72,9 @@ def create_app(
     app.include_router(agy_ops.router)
     app.include_router(jobs.router)
     app.include_router(metrics.router)
+    app.include_router(terminal.router)
+    app.include_router(systemd_ops.user_router)
+    app.include_router(systemd_ops.admin_router)
 
     if os.path.isdir(STATIC_DIR):
         app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")

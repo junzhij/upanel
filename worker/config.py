@@ -84,6 +84,7 @@ class WorkerConfig:
     portal_upstream: str = "127.0.0.1:18000"
     grafana_upstream: str = "127.0.0.1:18300"
     linger_dir: str = "/var/lib/systemd/linger"
+    systemd_system_dir: str = "/etc/systemd/system"
     protected_users: frozenset[str] = field(default_factory=lambda: frozenset({"root"}))
     cmd_runner: CommandRunner = default_cmd_runner
     chown_fn: ChownFn = default_chown

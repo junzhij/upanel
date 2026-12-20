@@ -10,7 +10,9 @@ from worker import (
     handlers_docker,
     handlers_metrics,
     handlers_nginx,
+    handlers_screen,
     handlers_ssh,
+    handlers_systemd,
     handlers_user,
 )
 
@@ -620,3 +622,300 @@ def test_host_telemetry_sampler_and_portal_grafana_sso_conf(tmp_path):
     assert "auth_request /_upanel_auth_verify;" in portal_conf
     assert "proxy_set_header X-WEBAUTH-USER $upanel_auth_user;" in portal_conf
     assert "proxy_pass http://127.0.0.1:18300;" in portal_conf
+
+
+def test_screen_handlers_lifecycle(tmp_path, monkeypatch):
+    home_alice = tmp_path / "home" / "alice"
+    home_alice.mkdir(parents=True)
+    linger_dir = tmp_path / "linger"
+    linger_dir.mkdir(parents=True)
+    (linger_dir / "alice").write_text("", encoding="utf-8")
+
+    fake_pw = type(
+        "PW",
+        (),
+        {
+            "pw_name": "alice",
+            "pw_uid": 10010,
+            "pw_gid": 10010,
+            "pw_dir": str(home_alice),
+            "pw_shell": "/bin/bash",
+        },
+    )()
+    monkeypatch.setattr(handlers_screen.pwd, "getpwnam", lambda name: fake_pw)
+
+    active_sessions = [
+        "\t4201.existing\t(12/20/26 10:15:02)\t(Detached)",
+        "\t4202.stale\t(12/20/26 09:00:00)\t(Dead ???)",
+    ]
+    calls = []
+
+    def runner(argv, **kw):
+        calls.append(list(argv))
+        if "-ls" in argv:
+            out = "There are screens on:\r\n" + "\r\n".join(active_sessions) + "\r\n"
+            return subprocess.CompletedProcess(argv, 0, out, "")
+        if "-dmS" in argv:
+            idx = argv.index("-dmS")
+            sname = argv[idx + 1]
+            active_sessions.append(f"\t4300.{sname}\t(12/20/26 10:20:00)\t(Detached)")
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        if "hardcopy" in argv:
+            cap_path = argv[-1]
+            with open(cap_path, "w", encoding="utf-8") as fh:
+                fh.write("line 1\nline 2\nhello screen\n\n\n")
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        if "quit" in argv:
+            s_idx = argv.index("-S")
+            target = argv[s_idx + 1]
+            active_sessions[:] = [ln for ln in active_sessions if target not in ln]
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        if "-wipe" in argv:
+            active_sessions[:] = [ln for ln in active_sessions if "Dead" not in ln]
+            return subprocess.CompletedProcess(argv, 0, "1 socket wiped out.", "")
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    cfg = _make_cfg(tmp_path, runner=runner)
+    cfg.linger_dir = str(linger_dir)
+
+    listed = handlers_screen.screen_list(cfg, "alice")
+    assert listed["linger"] is True
+    assert [s["name"] for s in listed["sessions"]] == ["existing", "stale"]
+    assert listed["sessions"][0]["state"] == "detached"
+    assert listed["sessions"][1]["state"] == "dead"
+
+    # Duplicate active name is rejected
+    with pytest.raises(ValidationError):
+        handlers_screen.screen_create(cfg, "alice", "existing")
+
+    created = handlers_screen.screen_create(
+        cfg, "alice", "dev", cwd="~", command="python3 server.py", keep_open=True
+    )
+    assert created["created"] is True
+    assert created["session"]["id"] == "4300.dev"
+
+    sent = handlers_screen.screen_send(cfg, "alice", "4300.dev", "echo hi", append_enter=True)
+    assert sent["sent"] is True
+    assert any("stuff" in c and "echo hi\r" in c for c in calls)
+
+    cap = handlers_screen.screen_capture(cfg, "alice", "4300.dev", lines=50)
+    assert cap["content"] == "line 1\nline 2\nhello screen"
+
+    det = handlers_screen.screen_detach(cfg, "alice", "4300.dev")
+    assert det["detached"] is True
+
+    wiped = handlers_screen.screen_wipe(cfg, "alice")
+    assert all(s["state"] != "dead" for s in wiped["sessions"])
+
+    killed = handlers_screen.screen_kill(cfg, "alice", "4300.dev")
+    assert killed["killed"] is True
+    assert all(s["id"] != "4300.dev" for s in handlers_screen.screen_list(cfg, "alice")["sessions"])
+
+
+def test_systemd_handlers_user_and_system_guardrails(tmp_path, monkeypatch):
+    home_alice = tmp_path / "home" / "alice"
+    user_sd_dir = home_alice / ".config" / "systemd" / "user"
+    user_sd_dir.mkdir(parents=True)
+    sys_sd_dir = tmp_path / "etc_systemd_system"
+    sys_sd_dir.mkdir(parents=True)
+    linger_dir = tmp_path / "linger"
+    linger_dir.mkdir(parents=True)
+    (linger_dir / "alice").write_text("", encoding="utf-8")
+
+    (user_sd_dir / "demo.service").write_text(
+        "[Unit]\nDescription=Demo App\n\n[Service]\nExecStart=/bin/sleep 60\n",
+        encoding="utf-8",
+    )
+    (sys_sd_dir / "upanel-worker.service").write_text(
+        "[Unit]\nDescription=Core Worker\n\n[Service]\nExecStart=/usr/bin/python3 -m worker.main\n",
+        encoding="utf-8",
+    )
+
+    fake_pw = type(
+        "PW",
+        (),
+        {
+            "pw_name": "alice",
+            "pw_uid": 10011,
+            "pw_gid": 10011,
+            "pw_dir": str(home_alice),
+            "pw_shell": "/bin/bash",
+        },
+    )()
+    monkeypatch.setattr(handlers_systemd.pwd, "getpwnam", lambda name: fake_pw)
+
+    calls = []
+
+    def runner(argv, **kw):
+        calls.append(list(argv))
+        is_user = "--user" in argv
+        if "list-units" in argv:
+            if is_user:
+                out = (
+                    "demo.service loaded active running Demo App\n"
+                    "upanel-screen-dev-abc123.service loaded active running Upanel Screen\n"
+                )
+            else:
+                out = (
+                    "upanel-worker.service loaded active running Core Worker\n"
+                    "ssh.service loaded active running OpenBSD SSH\n"
+                )
+            return subprocess.CompletedProcess(argv, 0, out, "")
+        if "list-unit-files" in argv:
+            if is_user:
+                out = "demo.service enabled enabled\n"
+            else:
+                out = "upanel-worker.service enabled enabled\nssh.service enabled enabled\n"
+            return subprocess.CompletedProcess(argv, 0, out, "")
+        if "show" in argv:
+            blocks = []
+            for tok in argv:
+                if tok == "demo.service":
+                    blocks.append(
+                        "\n".join(
+                            [
+                                "Id=demo.service",
+                                "Description=Demo App",
+                                "LoadState=loaded",
+                                "ActiveState=active",
+                                "SubState=running",
+                                "UnitFileState=enabled",
+                                "MainPID=9001",
+                                "MemoryCurrent=10485760",
+                                f"FragmentPath={user_sd_dir / 'demo.service'}",
+                                "Transient=no",
+                            ]
+                        )
+                    )
+                elif tok == "upanel-screen-dev-abc123.service":
+                    blocks.append(
+                        "\n".join(
+                            [
+                                "Id=upanel-screen-dev-abc123.service",
+                                "Description=Upanel Screen",
+                                "LoadState=loaded",
+                                "ActiveState=active",
+                                "SubState=running",
+                                "MainPID=9002",
+                                "MemoryCurrent=18446744073709551615",
+                                "FragmentPath=/run/user/10011/systemd/transient/upanel-screen-dev-abc123.service",
+                                "Transient=yes",
+                            ]
+                        )
+                    )
+                elif tok == "upanel-worker.service":
+                    blocks.append(
+                        "\n".join(
+                            [
+                                "Id=upanel-worker.service",
+                                "Description=Core Worker",
+                                "LoadState=loaded",
+                                "ActiveState=active",
+                                "SubState=running",
+                                "UnitFileState=enabled",
+                                "MainPID=100",
+                                f"FragmentPath={sys_sd_dir / 'upanel-worker.service'}",
+                                "Transient=no",
+                            ]
+                        )
+                    )
+                elif tok == "ssh.service":
+                    blocks.append(
+                        "\n".join(
+                            [
+                                "Id=ssh.service",
+                                "Description=OpenBSD SSH",
+                                "LoadState=loaded",
+                                "ActiveState=active",
+                                "SubState=running",
+                                "UnitFileState=enabled",
+                                "MainPID=101",
+                                "FragmentPath=/usr/lib/systemd/system/ssh.service",
+                                "Transient=no",
+                            ]
+                        )
+                    )
+                elif tok.endswith(".service") and tok not in ("user@10011.service",):
+                    fp = (user_sd_dir if is_user else sys_sd_dir) / tok
+                    blocks.append(
+                        "\n".join(
+                            [
+                                f"Id={tok}",
+                                "Description=Custom",
+                                "LoadState=loaded",
+                                "ActiveState=active",
+                                "SubState=running",
+                                "UnitFileState=enabled",
+                                "MainPID=9100",
+                                f"FragmentPath={fp}",
+                                "Transient=no",
+                            ]
+                        )
+                    )
+            return subprocess.CompletedProcess(argv, 0, "\n\n".join(blocks) + "\n", "")
+        if any("journalctl" in a for a in argv):
+            return subprocess.CompletedProcess(argv, 0, "2026-12-20T10:00:00+00:00 host demo[9001]: started\n", "")
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    cfg = _make_cfg(tmp_path, runner=runner)
+    cfg.linger_dir = str(linger_dir)
+    cfg.systemd_system_dir = str(sys_sd_dir)
+
+    # User list filters out transient upanel-screen-* by default
+    ulist = handlers_systemd.systemd_list(cfg, scope="user", username="alice")
+    assert [u["unit"] for u in ulist["units"]] == ["demo.service"]
+    assert ulist["units"][0]["is_custom"] is True
+    assert ulist["units"][0]["editable"] is True
+    assert ulist["units"][0]["memory_bytes"] == 10485760
+
+    ulist_all = handlers_systemd.systemd_list(
+        cfg, scope="user", username="alice", include_transient=True
+    )
+    assert len(ulist_all["units"]) == 2
+    assert any(u["transient"] and u["memory_bytes"] is None for u in ulist_all["units"])
+
+    # Create, inspect, logs, and delete custom user unit
+    saved = handlers_systemd.systemd_save_unit(
+        cfg,
+        scope="user",
+        username="alice",
+        unit="myjob",
+        content="[Unit]\nDescription=My Job\n[Service]\nExecStart=/bin/true\n",
+        enable=True,
+        start=True,
+    )
+    assert saved["unit"] == "myjob.service"
+    assert (user_sd_dir / "myjob.service").is_file()
+    assert saved["applied"] == ["enabled", "restarted"]
+
+    logs = handlers_systemd.systemd_logs(
+        cfg, scope="user", username="alice", unit="demo.service", lines=50, priority="info"
+    )
+    assert "started" in logs["content"]
+
+    deleted = handlers_systemd.systemd_delete_unit(
+        cfg, scope="user", username="alice", unit="myjob.service"
+    )
+    assert deleted["deleted"] is True
+    assert not (user_sd_dir / "myjob.service").exists()
+
+    # System scope guardrails protect upanel-worker & ssh
+    slist = handlers_systemd.systemd_list(cfg, scope="system")
+    w_rec = next(u for u in slist["units"] if u["unit"] == "upanel-worker.service")
+    assert w_rec["is_self_locked"] is True
+    assert w_rec["editable"] is False
+
+    for forbidden_op in ("stop", "restart", "disable"):
+        with pytest.raises(ValidationError):
+            handlers_systemd.systemd_action(
+                cfg, scope="system", unit="upanel-worker.service", op=forbidden_op
+            )
+    with pytest.raises(ValidationError):
+        handlers_systemd.systemd_action(cfg, scope="system", unit="ssh.service", op="stop")
+    with pytest.raises(ValidationError):
+        handlers_systemd.systemd_delete_unit(cfg, scope="system", unit="ssh.service")
+    # Restarting ssh.service is allowed
+    r_ssh = handlers_systemd.systemd_action(
+        cfg, scope="system", unit="ssh.service", op="restart"
+    )
+    assert r_ssh["ok"] is True

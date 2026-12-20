@@ -122,6 +122,7 @@ ALLOWED_JOURNAL_PRIORITIES = frozenset(
 )
 SSH_HOST_ALIAS_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 DOCKER_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$")
+DOCKER_HOSTNAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9.-]{0,61}[a-z0-9])?$")
 DOCKER_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 DOCKER_IMAGE_REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/@:-]{0,254}$")
 ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
@@ -540,6 +541,23 @@ def validate_docker_name(value: Any, *, label: str = "Name", required: bool = Tr
         raise ValidationError(
             f"{label} must be 1-63 chars starting with an alphanumeric character "
             "and containing only letters, digits, '_', '.' or '-'"
+        )
+    return cleaned
+
+
+def validate_docker_hostname(value: Any) -> str:
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return ""
+    if not isinstance(value, str):
+        raise ValidationError("Hostname must be a string")
+    cleaned = value.strip().lower()
+    if (
+        not DOCKER_HOSTNAME_RE.fullmatch(cleaned)
+        or ".." in cleaned
+        or cleaned == "localhost"
+    ):
+        raise ValidationError(
+            "Hostname 需为 1-63 位小写字母/数字开头和结尾（支持 '-' 与 '.'），且不能为 localhost"
         )
     return cleaned
 

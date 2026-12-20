@@ -2708,6 +2708,7 @@ function renderDockerTabPanel(main, { u, containers, images, networks }) {
                                <button class="btn btn-sm" data-c-op="stop" data-cid="${esc(c.id)}">停止</button>`
                             : `<button class="btn btn-sm btn-primary" data-c-op="start" data-cid="${esc(c.id)}">启动</button>`
                         }
+                        <button class="btn btn-sm" data-c-recreate="${esc(c.id)}" data-cname="${esc(c.name)}">重建</button>
                         <button class="btn btn-sm" data-c-logs="${esc(c.id)}" data-cname="${esc(c.name)}">日志</button>
                         <button class="btn btn-sm" data-c-insp="${esc(c.id)}" data-cname="${esc(c.name)}">详情</button>
                         <button class="btn btn-sm btn-danger-outline" data-c-del="${esc(c.id)}" data-cname="${esc(c.name)}" data-crun="${isRunning ? 1 : 0}">删除</button>
@@ -2744,12 +2745,51 @@ function renderDockerTabPanel(main, { u, containers, images, networks }) {
       };
     });
 
+    panel.querySelectorAll("[data-c-recreate]").forEach((btn) => {
+      btn.onclick = async () => {
+        btn.disabled = true;
+        try {
+          const d = await api(
+            `/api/users/${targetSlug()}/docker/containers/${encodeURIComponent(btn.dataset.cRecreate)}/inspect`
+          );
+          if (d.is_db_managed) {
+            toast("该容器由「数据库」模块托管，请在左侧数据库面板中管理", "err");
+            btn.disabled = false;
+            return;
+          }
+          openCreateContainerModal({
+            u,
+            containers,
+            images,
+            networks,
+            recreateFrom: d,
+            onDone: () => viewDocker(main),
+          });
+        } catch (err) {
+          toast(err.message, "err");
+        } finally {
+          btn.disabled = false;
+        }
+      };
+    });
+
     panel.querySelectorAll("[data-c-logs]").forEach((btn) => {
       btn.onclick = () => openContainerLogsModal(btn.dataset.cLogs, btn.dataset.cname);
     });
 
     panel.querySelectorAll("[data-c-insp]").forEach((btn) => {
-      btn.onclick = () => openContainerInspectModal(btn.dataset.cInsp, btn.dataset.cname);
+      btn.onclick = () =>
+        openContainerInspectModal(btn.dataset.cInsp, btn.dataset.cname, {
+          onRecreate: (d) =>
+            openCreateContainerModal({
+              u,
+              containers,
+              images,
+              networks,
+              recreateFrom: d,
+              onDone: () => viewDocker(main),
+            }),
+        });
     });
 
     panel.querySelectorAll("[data-c-del]").forEach((btn) => {
@@ -2970,18 +3010,57 @@ function nextSuggestedUserPort(u, containers) {
   return u.port_start;
 }
 
-function openCreateContainerModal({ u, containers, images, networks, prefillImage = "", onDone }) {
+function _shellQuoteCmd(tokens) {
+  return (tokens || [])
+    .map((t) => {
+      const s = String(t);
+      return /[\s"'\\$`]/.test(s) ? `'${s.replaceAll("'", "'\\''")}'` : s;
+    })
+    .join(" ");
+}
+
+function openCreateContainerModal({
+  u,
+  containers,
+  images,
+  networks,
+  prefillImage = "",
+  recreateFrom = null,
+  onDone,
+}) {
+  const isRecreate = Boolean(recreateFrom);
   const suggestedPort = nextSuggestedUserPort(u, containers);
   const netOptions = networks.filter((n) => n.driver !== "null" || n.name === "none");
+  const initImage = isRecreate ? recreateFrom.image || "" : prefillImage;
+  const initName = isRecreate ? recreateFrom.name || "" : "";
+  const shortId = isRecreate ? String(recreateFrom.id || "").slice(0, 12) : "";
+  const initHostname =
+    isRecreate && recreateFrom.hostname && recreateFrom.hostname !== shortId
+      ? recreateFrom.hostname
+      : "";
+  const initNet =
+    isRecreate && recreateFrom.networks?.length
+      ? recreateFrom.networks[0].name
+      : "bridge";
+  const initRestart = isRecreate ? recreateFrom.restart_policy || "unless-stopped" : "unless-stopped";
+  const initEnvText = isRecreate ? (recreateFrom.env || []).join("\n") : "";
+  const initCmdText = isRecreate ? _shellQuoteCmd(recreateFrom.cmd || []) : "";
 
   openModal(
-    "创建并启动容器",
+    isRecreate ? `重新创建容器 · ${recreateFrom.name}` : "创建并启动容器",
     `
       <form id="dc-create-form">
+        ${
+          isRecreate
+            ? `<div class="small muted" style="margin-bottom:12px;padding:9px 12px;border-radius:10px;background:var(--surface-2);border:1px solid var(--border)">
+                 将保留原容器的挂载目录与数据卷；可修改 <strong>Hostname</strong>、镜像、端口、网络或环境变量后一键重建。若新容器启动失败将自动回滚恢复原容器。
+               </div>`
+            : ""
+        }
         <div class="grid-2">
           <div class="field">
             <label>镜像 *</label>
-            <input id="dcc-image" list="dcc-img-list" type="text" required placeholder="nginx:1.27-alpine" value="${esc(prefillImage)}" />
+            <input id="dcc-image" list="dcc-img-list" type="text" required placeholder="nginx:1.27-alpine" value="${esc(initImage)}" />
             <datalist id="dcc-img-list">
               ${images
                 .filter((i) => !i.dangling)
@@ -2991,26 +3070,37 @@ function openCreateContainerModal({ u, containers, images, networks, prefillImag
           </div>
           <div class="field">
             <label>容器名称（可选）</label>
-            <input id="dcc-name" type="text" pattern="[A-Za-z0-9][A-Za-z0-9_.-]{0,62}" placeholder="my-service" />
+            <input id="dcc-name" type="text" pattern="[A-Za-z0-9][A-Za-z0-9_.-]{0,62}" placeholder="my-service" value="${esc(initName)}" />
           </div>
         </div>
 
-        <div class="grid-2">
+        <div class="grid-3">
+          <div class="field">
+            <label>Hostname（可选，自定义网络内兼作 DNS 别名）</label>
+            <input id="dcc-hostname" class="mono" type="text" pattern="[a-z0-9]([a-z0-9.-]{0,61}[a-z0-9])?" placeholder="例如 web-01 或 api-host" value="${esc(initHostname)}" />
+          </div>
           <div class="field">
             <label>网络</label>
             <select id="dcc-net">
               ${netOptions
-                .map((n) => `<option value="${esc(n.name)}" ${n.name === "bridge" ? "selected" : ""}>${esc(n.name)} (${esc(n.driver)})</option>`)
+                .map((n) => `<option value="${esc(n.name)}" ${n.name === initNet ? "selected" : ""}>${esc(n.name)} (${esc(n.driver)})</option>`)
                 .join("")}
             </select>
           </div>
           <div class="field">
             <label>重启策略</label>
             <select id="dcc-restart">
-              <option value="unless-stopped" selected>unless-stopped（推荐）</option>
-              <option value="always">always</option>
-              <option value="on-failure">on-failure</option>
-              <option value="no">no</option>
+              ${[
+                ["unless-stopped", "unless-stopped（推荐）"],
+                ["always", "always"],
+                ["on-failure", "on-failure"],
+                ["no", "no"],
+              ]
+                .map(
+                  ([val, lbl]) =>
+                    `<option value="${val}" ${val === initRestart ? "selected" : ""}>${lbl}</option>`
+                )
+                .join("")}
             </select>
           </div>
         </div>
@@ -3034,17 +3124,28 @@ function openCreateContainerModal({ u, containers, images, networks, prefillImag
         <div class="grid-2">
           <div class="field">
             <label>环境变量（每行一个 KEY=VALUE）</label>
-            <textarea id="dcc-env" class="code-input" style="min-height:84px" placeholder="TZ=Asia/Shanghai&#10;NODE_ENV=production"></textarea>
+            <textarea id="dcc-env" class="code-input" style="min-height:84px" placeholder="TZ=Asia/Shanghai&#10;NODE_ENV=production">${esc(initEnvText)}</textarea>
           </div>
           <div class="field">
             <label>启动命令覆盖（可选）</label>
-            <textarea id="dcc-cmd" class="code-input" style="min-height:84px" placeholder="留空使用镜像默认 ENTRYPOINT / CMD"></textarea>
+            <textarea id="dcc-cmd" class="code-input" style="min-height:84px" placeholder="留空使用镜像默认 ENTRYPOINT / CMD">${esc(initCmdText)}</textarea>
           </div>
         </div>
 
+        ${
+          isRecreate
+            ? `<div class="field" style="margin-bottom:10px">
+                 <label style="display:inline-flex;align-items:center;gap:6px;margin:0;cursor:pointer">
+                   <input type="checkbox" id="dcc-pull" style="width:auto" />
+                   重建前拉取最新镜像 (<span class="mono">docker pull</span>)
+                 </label>
+               </div>`
+            : ""
+        }
+
         <div class="row" style="justify-content:flex-end">
           <button type="button" class="btn" id="dcc-cancel">取消</button>
-          <button type="submit" class="btn btn-primary" id="dcc-submit">创建并启动</button>
+          <button type="submit" class="btn btn-primary" id="dcc-submit">${isRecreate ? "确认重建" : "创建并启动"}</button>
         </div>
       </form>
     `,
@@ -3055,34 +3156,58 @@ function openCreateContainerModal({ u, containers, images, networks, prefillImag
         const volsBox = document.getElementById("dcc-vols");
         let portSeed = suggestedPort;
 
-        const addPortRow = (hp = portSeed++, cp = 80) => {
+        const addPortRow = (hp = portSeed++, cp = 80, bindIp = "127.0.0.1", proto = "tcp") => {
           const row = document.createElement("div");
           row.className = "dynamic-row";
           row.style.gridTemplateColumns = "115px 1fr 1fr 84px 32px";
           row.innerHTML = `
-            <select class="p-bind"><option value="127.0.0.1" selected>127.0.0.1</option><option value="0.0.0.0">0.0.0.0</option></select>
+            <select class="p-bind">
+              <option value="127.0.0.1" ${bindIp === "127.0.0.1" ? "selected" : ""}>127.0.0.1</option>
+              <option value="0.0.0.0" ${bindIp === "0.0.0.0" ? "selected" : ""}>0.0.0.0</option>
+            </select>
             <input class="p-host" type="number" min="${esc(u.port_start)}" max="${esc(u.port_end)}" value="${esc(hp)}" placeholder="主机端口" required />
             <input class="p-cont" type="number" min="1" max="65535" value="${esc(cp)}" placeholder="容器端口" required />
-            <select class="p-proto"><option value="tcp" selected>tcp</option><option value="udp">udp</option></select>
+            <select class="p-proto">
+              <option value="tcp" ${proto === "tcp" ? "selected" : ""}>tcp</option>
+              <option value="udp" ${proto === "udp" ? "selected" : ""}>udp</option>
+            </select>
             <button type="button" class="btn btn-sm btn-ghost p-rm" aria-label="移除">✕</button>
           `;
           row.querySelector(".p-rm").onclick = () => row.remove();
           portsBox.appendChild(row);
         };
 
-        const addVolRow = () => {
+        const addVolRow = (src = "", dst = "", ro = false) => {
           const row = document.createElement("div");
           row.className = "dynamic-row";
           row.style.gridTemplateColumns = "1fr 1fr 72px 32px";
           row.innerHTML = `
-            <input class="v-src" type="text" placeholder="~/app-data 或 volume_name" required />
-            <input class="v-dst" type="text" placeholder="/data" required />
-            <label class="inline-check small"><input type="checkbox" class="v-ro" /> 只读</label>
+            <input class="v-src" type="text" placeholder="~/app-data 或 volume_name" value="${esc(src)}" required />
+            <input class="v-dst" type="text" placeholder="/data" value="${esc(dst)}" required />
+            <label class="inline-check small"><input type="checkbox" class="v-ro" ${ro ? "checked" : ""} /> 只读</label>
             <button type="button" class="btn btn-sm btn-ghost v-rm" aria-label="移除">✕</button>
           `;
           row.querySelector(".v-rm").onclick = () => row.remove();
           volsBox.appendChild(row);
         };
+
+        if (isRecreate) {
+          for (const pb of recreateFrom.port_bindings || []) {
+            addPortRow(pb.host_port, pb.container_port, pb.bind_ip || "127.0.0.1", pb.protocol || "tcp");
+          }
+          const homePrefix = (u.home_dir || "").replace(/\/$/, "");
+          for (const m of recreateFrom.mounts || []) {
+            let src = m.type === "volume" ? m.volume_name || m.source : m.source;
+            if (m.type === "bind" && homePrefix && src.startsWith(homePrefix + "/")) {
+              src = "~/" + src.slice(homePrefix.length + 1);
+            } else if (m.type === "bind" && homePrefix && src === homePrefix) {
+              src = "~";
+            }
+            if (src && m.destination) {
+              addVolRow(src, m.destination, !m.rw);
+            }
+          }
+        }
 
         document.getElementById("dcc-add-port").onclick = () => addPortRow();
         document.getElementById("dcc-add-vol").onclick = () => addVolRow();
@@ -3116,21 +3241,36 @@ function openCreateContainerModal({ u, containers, images, networks, prefillImag
           const btn = document.getElementById("dcc-submit");
           btn.disabled = true;
           try {
-            const res = await api(`/api/users/${targetSlug()}/docker/containers`, {
-              method: "POST",
-              body: {
-                image: document.getElementById("dcc-image").value.trim(),
-                name: document.getElementById("dcc-name").value.trim(),
-                network: document.getElementById("dcc-net").value,
-                restart_policy: document.getElementById("dcc-restart").value,
-                ports,
-                volumes,
-                env,
-                command: document.getElementById("dcc-cmd").value.trim(),
-              },
-            });
+            const payload = {
+              image: document.getElementById("dcc-image").value.trim(),
+              name: document.getElementById("dcc-name").value.trim(),
+              hostname: document.getElementById("dcc-hostname").value.trim(),
+              network: document.getElementById("dcc-net").value,
+              restart_policy: document.getElementById("dcc-restart").value,
+              ports,
+              volumes,
+              env,
+              command: document.getElementById("dcc-cmd").value.trim(),
+            };
+            let res;
+            if (isRecreate) {
+              payload.pull_image = Boolean(document.getElementById("dcc-pull")?.checked);
+              res = await api(
+                `/api/users/${targetSlug()}/docker/containers/${encodeURIComponent(recreateFrom.id)}/recreate`,
+                { method: "POST", body: payload }
+              );
+            } else {
+              res = await api(`/api/users/${targetSlug()}/docker/containers`, {
+                method: "POST",
+                body: payload,
+              });
+            }
             closeModal();
-            openJobModal(res.job_id, "创建并启动容器", onDone);
+            openJobModal(
+              res.job_id,
+              isRecreate ? `重新创建容器 · ${recreateFrom.name}` : "创建并启动容器",
+              onDone
+            );
           } catch (err) {
             btn.disabled = false;
             toast(err.message, "err");
@@ -3189,7 +3329,7 @@ function openContainerLogsModal(containerId, containerName) {
   );
 }
 
-async function openContainerInspectModal(containerId, containerName) {
+async function openContainerInspectModal(containerId, containerName, { onRecreate } = {}) {
   openModal(`容器详情 · ${containerName}`, `<div class="muted">加载中…</div>`, {
     size: "lg",
     onMount: async (body) => {
@@ -3201,8 +3341,8 @@ async function openContainerInspectModal(containerId, containerName) {
         body.innerHTML = `
           <div class="grid-3" style="margin-bottom:14px">
             <div class="stat-card"><div class="stat-label">状态 / PID</div><div class="stat-value">${statusBadge(d.state?.status)} <span class="mono small muted">PID ${esc(d.state?.pid ?? "-")}</span></div></div>
-            <div class="stat-card"><div class="stat-label">重启策略</div><div class="stat-value mono">${esc(d.restart_policy)}</div></div>
-            <div class="stat-card"><div class="stat-label">退出码</div><div class="stat-value mono">${esc(d.state?.exit_code ?? 0)}</div></div>
+            <div class="stat-card"><div class="stat-label">Hostname</div><div class="stat-value mono">${esc(d.hostname || "-")}</div></div>
+            <div class="stat-card"><div class="stat-label">重启策略 / 退出码</div><div class="stat-value mono">${esc(d.restart_policy)} · ${esc(d.state?.exit_code ?? 0)}</div></div>
           </div>
           <div class="field">
             <label>镜像与容器 ID</label>
@@ -3217,11 +3357,11 @@ async function openContainerInspectModal(containerId, containerName) {
             ${
               d.networks.length === 0
                 ? `<div class="muted small">无网络接口</div>`
-                : `<div class="table-wrap"><table><thead><tr><th>网络</th><th>IPv4</th><th>网关</th><th>MAC</th></tr></thead><tbody>
+                : `<div class="table-wrap"><table><thead><tr><th>网络</th><th>IPv4</th><th>DNS 别名</th><th>网关</th></tr></thead><tbody>
                     ${d.networks
                       .map(
                         (n) =>
-                          `<tr><td class="mono">${esc(n.name)}</td><td class="mono">${esc(n.ipv4 || "-")}</td><td class="mono muted">${esc(n.gateway || "-")}</td><td class="mono small muted">${esc(n.mac || "-")}</td></tr>`
+                          `<tr><td class="mono">${esc(n.name)}</td><td class="mono">${esc(n.ipv4 || "-")}</td><td class="mono small">${(n.aliases || []).length ? esc(n.aliases.join(", ")) : "-"}</td><td class="mono muted">${esc(n.gateway || "-")}</td></tr>`
                       )
                       .join("")}
                    </tbody></table></div>`
@@ -3235,7 +3375,7 @@ async function openContainerInspectModal(containerId, containerName) {
                      ${d.mounts
                        .map(
                          (m) =>
-                           `<tr><td>${esc(m.type)}</td><td class="mono small">${esc(m.source)}</td><td class="mono small">${esc(m.destination)}</td><td>${m.rw ? "读写" : "只读"}</td></tr>`
+                           `<tr><td>${esc(m.type)}</td><td class="mono small">${esc(m.type === "volume" ? m.volume_name || m.source : m.source)}</td><td class="mono small">${esc(m.destination)}</td><td>${m.rw ? "读写" : "只读"}</td></tr>`
                        )
                        .join("")}
                    </tbody></table></div>
@@ -3247,7 +3387,21 @@ async function openContainerInspectModal(containerId, containerName) {
               ? `<div class="field"><label>环境变量</label><div class="terminal-box" style="max-height:160px">${esc(d.env.join("\n"))}</div></div>`
               : ""
           }
+          ${
+            onRecreate && !d.is_db_managed
+              ? `<div class="row-end" style="margin-top:12px">
+                   <button class="btn btn-primary" id="insp-recreate-btn">重新创建容器（可修改 Hostname / 配置）</button>
+                 </div>`
+              : ""
+          }
         `;
+        const recBtn = document.getElementById("insp-recreate-btn");
+        if (recBtn && onRecreate) {
+          recBtn.onclick = () => {
+            closeModal();
+            onRecreate(d);
+          };
+        }
       } catch (err) {
         body.innerHTML = `<p style="color:var(--danger)">${esc(err.message)}</p>`;
       }

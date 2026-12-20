@@ -15,6 +15,7 @@ from shared.validators import (
     validate_container_op,
     validate_container_ports,
     validate_container_volumes,
+    validate_docker_hostname,
     validate_docker_identifier,
     validate_docker_image_ref,
     validate_docker_name,
@@ -55,6 +56,7 @@ class VolumeMountInput(BaseModel):
 
 class CreateContainerRequest(BaseModel):
     name: str = ""
+    hostname: str = ""
     image: str
     ports: list[PortMappingInput] = Field(default_factory=list)
     env: list[dict[str, str]] | dict[str, str] = Field(default_factory=list)
@@ -62,6 +64,19 @@ class CreateContainerRequest(BaseModel):
     network: str = ""
     restart_policy: str = "unless-stopped"
     command: str = ""
+
+
+class RecreateContainerRequest(BaseModel):
+    name: str | None = None
+    hostname: str | None = None
+    image: str | None = None
+    ports: list[PortMappingInput] | None = None
+    env: list[dict[str, str]] | dict[str, str] | None = None
+    volumes: list[VolumeMountInput] | None = None
+    network: str | None = None
+    restart_policy: str | None = None
+    command: str | None = None
+    pull_image: bool = False
 
 
 class PullImageRequest(BaseModel):
@@ -221,6 +236,7 @@ async def create_container(
 
     try:
         cname = validate_docker_name(payload.name, label="Container name", required=False)
+        hostname = validate_docker_hostname(payload.hostname)
         image = validate_docker_image_ref(payload.image)
         ports = validate_container_ports(
             [p.model_dump() for p in payload.ports],
@@ -246,6 +262,7 @@ async def create_container(
     worker_params = {
         "username": username,
         "name": cname,
+        "hostname": hostname,
         "image": image,
         "ports": ports,
         "env": [{"key": k, "value": v} for k, v in env_pairs],
@@ -275,6 +292,99 @@ async def create_container(
 
     def _work() -> dict[str, Any]:
         return worker.call("docker.containers.create", worker_params, timeout=300.0)
+
+    asyncio.create_task(run_job_async(settings.db_path, job_id, _work))
+    return {"job_id": job_id, "status": "queued"}
+
+
+@router.post("/containers/{container_id}/recreate")
+async def recreate_container(
+    container_id: str,
+    payload: RecreateContainerRequest,
+    request: Request,
+    auth: AuthContext = Depends(get_current_auth),
+    user: sqlite3.Row = Depends(resolve_target_user),
+    settings: Settings = Depends(get_settings),
+    conn: sqlite3.Connection = Depends(get_db),
+    worker: WorkerClient = Depends(get_worker),
+) -> dict[str, Any]:
+    _ensure_not_suspended(user)
+    p_start = int(user["port_start"]) if user["port_start"] is not None else None
+    p_end = int(user["port_end"]) if user["port_end"] is not None else None
+    if payload.ports and (p_start is None or p_end is None):
+        raise HTTPException(status_code=400, detail="当前用户未分配可用端口段")
+
+    try:
+        cid = validate_docker_identifier(container_id, label="Container")
+        worker_params: dict[str, Any] = {
+            "username": str(user["username"]),
+            "container": cid,
+            "pull_image": bool(payload.pull_image),
+        }
+        if payload.name is not None:
+            worker_params["name"] = validate_docker_name(
+                payload.name, label="Container name", required=False
+            )
+        if payload.hostname is not None:
+            worker_params["hostname"] = validate_docker_hostname(payload.hostname)
+        if payload.image is not None:
+            worker_params["image"] = validate_docker_image_ref(payload.image)
+        if payload.ports is not None:
+            worker_params["ports"] = validate_container_ports(
+                [p.model_dump() for p in payload.ports],
+                port_start=p_start,
+                port_end=p_end,
+            )
+        if payload.env is not None:
+            env_pairs = validate_container_env(payload.env)
+            worker_params["env"] = [{"key": k, "value": v} for k, v in env_pairs]
+        if payload.volumes is not None:
+            validate_container_volumes(
+                [v.model_dump() for v in payload.volumes],
+                home_dir=str(user["home_dir"]),
+            )
+            worker_params["volumes"] = [v.model_dump() for v in payload.volumes]
+        if payload.network is not None:
+            worker_params["network"] = (
+                validate_docker_identifier(payload.network, label="Network")
+                if payload.network.strip()
+                else ""
+            )
+        if payload.restart_policy is not None:
+            worker_params["restart_policy"] = validate_restart_policy(
+                payload.restart_policy
+            )
+        if payload.command is not None:
+            worker_params["command"] = payload.command
+    except ValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    username = str(user["username"])
+    user_id = int(user["id"])
+    job_id = create_job(
+        conn,
+        action="docker.container.recreate",
+        target_user_id=user_id,
+        actor_user_id=int(auth.user["id"]),
+    )
+    record_audit(
+        conn,
+        actor_user_id=int(auth.user["id"]),
+        actor_username=str(auth.user["username"]),
+        action="docker.container.recreate",
+        target=f"{username}:{worker_params.get('name') or cid}",
+        detail={
+            "container": cid,
+            "hostname": worker_params.get("hostname"),
+            "pull_image": bool(payload.pull_image),
+            "job_id": job_id,
+        },
+        ip_address=get_client_ip(request),
+    )
+    conn.commit()
+
+    def _work() -> dict[str, Any]:
+        return worker.call("docker.containers.recreate", worker_params, timeout=360.0)
 
     asyncio.create_task(run_job_async(settings.db_path, job_id, _work))
     return {"job_id": job_id, "status": "queued"}

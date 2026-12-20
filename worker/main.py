@@ -159,6 +159,8 @@ def dispatch_request(cfg: WorkerConfig, req: dict[str, Any]) -> dict[str, Any]:
             result = handlers_docker.list_containers(cfg, params.get("username"))
         elif action == "docker.containers.create":
             result = handlers_docker.create_container(cfg, params)
+        elif action == "docker.containers.recreate":
+            result = handlers_docker.recreate_container(cfg, params)
         elif action == "docker.containers.action":
             result = handlers_docker.container_action(
                 cfg,

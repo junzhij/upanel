@@ -1865,3 +1865,134 @@ def test_db_mongo_in_db_cli_operations(tmp_path, monkeypatch):
     )["ok"] is True
     assert "FakeNewMongoRoot123!" not in " ".join(exec_calls[-1]["dargs"])
     assert "UPANEL_NEW_PWD=FakeNewMongoRoot123!" in exec_calls[-1]["env_file"]
+
+
+def test_docker_container_hostname_and_recreate_with_rollback(tmp_path, monkeypatch):
+    import json as _json
+
+    home_alice = tmp_path / "home" / "alice"
+    (home_alice / "data").mkdir(parents=True)
+    fake_pw = type(
+        "PW",
+        (),
+        {
+            "pw_name": "alice",
+            "pw_uid": 10022,
+            "pw_gid": 10022,
+            "pw_dir": str(home_alice),
+            "pw_shell": "/bin/bash",
+        },
+    )()
+    monkeypatch.setattr(handlers_docker.pwd, "getpwnam", lambda name: fake_pw)
+    monkeypatch.setattr(
+        handlers_docker.os.path,
+        "exists",
+        lambda p: True if "docker.sock" in str(p) else os.path.lexists(p),
+    )
+
+    calls = []
+    fail_run = {"value": False}
+    inspect_payload = [
+        {
+            "Id": "aaa111222333444555",
+            "Name": "/web-app",
+            "Created": "2026-12-20T00:00:00Z",
+            "Config": {
+                "Hostname": "aaa111222333",
+                "Image": "nginx:1.27-alpine",
+                "Env": ["TZ=UTC"],
+                "Cmd": ["nginx", "-g", "daemon off;"],
+                "Labels": {},
+            },
+            "HostConfig": {
+                "RestartPolicy": {"Name": "unless-stopped"},
+                "PortBindings": {
+                    "80/tcp": [{"HostIp": "127.0.0.1", "HostPort": "20010"}]
+                },
+            },
+            "State": {"Status": "running", "Running": True, "Pid": 4242, "ExitCode": 0},
+            "NetworkSettings": {
+                "Networks": {
+                    "appnet": {
+                        "IPAddress": "172.20.0.5",
+                        "Gateway": "172.20.0.1",
+                        "Aliases": ["aaa111222333", "web-old"],
+                    }
+                }
+            },
+            "Mounts": [
+                {"Type": "bind", "Source": str(home_alice / "data"), "Destination": "/data", "RW": True},
+                {"Type": "volume", "Name": "cache_vol", "Source": "/var/lib/docker/volumes/cache_vol/_data", "Destination": "/cache", "RW": True},
+            ],
+        }
+    ]
+
+    def runner(argv, **kw):
+        calls.append(list(argv))
+        if "inspect" in argv:
+            return subprocess.CompletedProcess(argv, 0, _json.dumps(inspect_payload), "")
+        if "run" in argv:
+            if fail_run["value"]:
+                return subprocess.CompletedProcess(argv, 1, "", "port conflict simulated")
+            return subprocess.CompletedProcess(argv, 0, "bbb999888777666555\n", "")
+        return subprocess.CompletedProcess(argv, 0, "ok\n", "")
+
+    cfg = _make_cfg(tmp_path, runner=runner)
+
+    cr = handlers_docker.create_container(
+        cfg,
+        {
+            "username": "alice",
+            "name": "web-app",
+            "hostname": "web-host",
+            "image": "nginx:1.27-alpine",
+            "network": "appnet",
+            "ports": [{"bind_ip": "127.0.0.1", "host_port": 20010, "container_port": 80, "protocol": "tcp"}],
+        },
+    )
+    assert cr["hostname"] == "web-host"
+    run_cmd = next(c for c in calls if "run" in c)
+    assert "--hostname" in run_cmd and "web-host" in run_cmd
+    assert "--network-alias" in run_cmd
+
+    insp = handlers_docker.container_inspect(cfg, "alice", "web-app")
+    assert insp["hostname"] == "aaa111222333"
+    assert insp["networks"][0]["aliases"] == ["web-old"]
+    assert insp["port_bindings"][0]["host_port"] == 20010
+    assert insp["mounts"][1]["volume_name"] == "cache_vol"
+
+    calls.clear()
+    rec = handlers_docker.recreate_container(
+        cfg,
+        {
+            "username": "alice",
+            "container": "web-app",
+            "hostname": "web-new",
+            "pull_image": True,
+        },
+    )
+    assert rec["recreated"] is True
+    assert rec["hostname"] == "web-new"
+    assert any("pull" in c for c in calls)
+    assert any("stop" in c for c in calls)
+    assert any("rename" in c for c in calls)
+    rec_run = next(c for c in calls if "run" in c)
+    assert "--hostname" in rec_run and "web-new" in rec_run
+    assert "--network-alias" in rec_run
+    assert any("cache_vol:/cache" in tok for tok in rec_run)
+    assert any("rm" in c and "-f" in c for c in calls)
+
+    # Rollback on docker run failure restores original container
+    calls.clear()
+    fail_run["value"] = True
+    with pytest.raises(RuntimeError, match="自动回滚"):
+        handlers_docker.recreate_container(
+            cfg, {"username": "alice", "container": "web-app", "hostname": "web-fail"}
+        )
+    assert sum(1 for c in calls if "rename" in c) == 2
+    assert any("start" in c and "aaa111222333444555" in c for c in calls)
+
+    # DB-managed container guardrail
+    inspect_payload[0]["Config"]["Labels"] = {"upanel.db.engine": "postgres"}
+    with pytest.raises(ValidationError, match="数据库"):
+        handlers_docker.recreate_container(cfg, {"username": "alice", "container": "web-app"})

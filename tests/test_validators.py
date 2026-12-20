@@ -12,6 +12,7 @@ from shared.validators import (
     validate_container_env,
     validate_container_ports,
     validate_container_volumes,
+    validate_docker_hostname,
     validate_docker_image_ref,
     validate_docker_name,
     validate_domain,
@@ -569,3 +570,13 @@ def test_validate_db_password_host_privileges_subdir_and_charset():
     assert validate_db_restart_policy("always") == "always"
     with pytest.raises(ValidationError):
         validate_db_restart_policy("forever")
+
+
+def test_validate_docker_hostname():
+    assert validate_docker_hostname("") == ""
+    assert validate_docker_hostname(None) == ""
+    assert validate_docker_hostname("Api-Host.Local") == "api-host.local"
+    assert validate_docker_hostname("web-01") == "web-01"
+    for bad in ["localhost", "-bad", "bad-", "a..b", "bad_host", "bad host"]:
+        with pytest.raises(ValidationError):
+            validate_docker_hostname(bad)

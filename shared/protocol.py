@@ -34,6 +34,7 @@ ALLOWED_ACTIONS = frozenset(
         "docker.control",
         "docker.containers.list",
         "docker.containers.create",
+        "docker.containers.recreate",
         "docker.containers.action",
         "docker.containers.logs",
         "docker.containers.inspect",

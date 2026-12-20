@@ -161,6 +161,7 @@ class MockWorker:
                 "id": cid,
                 "short_id": cid[:12],
                 "name": p.get("name") or f"ct-{cid[:6]}",
+                "hostname": p.get("hostname") or cid[:12],
                 "image": p["image"],
                 "command": p.get("command") or "",
                 "state": "running",
@@ -173,7 +174,19 @@ class MockWorker:
                 "running_for": "1 second ago",
             }
             self.containers.setdefault(uname, []).append(item)
-            return {"container_id": cid, "short_id": cid[:12], "log": f"Started {cid[:12]}"}
+            return {"container_id": cid, "short_id": cid[:12], "hostname": item["hostname"], "log": f"Started {cid[:12]}"}
+        if action == "docker.containers.recreate":
+            uname = p["username"]
+            new_cid = "crecreated0001abcdef"
+            return {
+                "recreated": True,
+                "old_id": p["container"],
+                "container_id": new_cid,
+                "short_id": new_cid[:12],
+                "name": p.get("name") or "web",
+                "hostname": p.get("hostname") or "",
+                "log": f"Recreated {new_cid[:12]}",
+            }
         if action == "docker.containers.action":
             uname = p["username"]
             target = p["container"]
@@ -2150,13 +2163,66 @@ def test_database_creating_reconciliation_credentials_and_in_db_ops(env):
 
 def test_static_assets_v12_no_cdn_and_hygiene():
     from pathlib import Path
+    import re
 
     root = Path(__file__).resolve().parent.parent
     index_html = (root / "web" / "static" / "index.html").read_text(encoding="utf-8")
-    assert "/static/app.css?v=12" in index_html
-    assert "/static/app.js?v=12" in index_html
+    m_css = re.search(r"/static/app\.css\?v=(\d+)", index_html)
+    m_js = re.search(r"/static/app\.js\?v=(\d+)", index_html)
+    assert m_css and int(m_css.group(1)) >= 13
+    assert m_js and int(m_js.group(1)) >= 13
     assert "http://" not in index_html and "https://" not in index_html
 
     app_js = (root / "web" / "static" / "app.js").read_text(encoding="utf-8")
     assert "viewDatabases" in app_js
     assert '"databases"' in app_js or "'databases'" in app_js
+    assert "/recreate" in app_js
+    assert "dcc-hostname" in app_js
+
+
+def test_docker_container_hostname_and_recreate_api(env):
+    app, worker, _settings = env
+    admin, ah = _login(app, "opsadmin", "AdminPass123!")
+    cr = admin.post("/api/admin/users", headers=ah, json={"username": "bob"}).json()
+    bob = TestClient(app)
+    act = bob.post(
+        "/api/auth/activate",
+        json={"token": cr["activation_token"], "password": "BobPassword99!"},
+    ).json()
+    bh = {"X-CSRF-Token": act["csrf_token"]}
+    p_start = act["user"]["port_start"]
+
+    # Invalid hostname rejected
+    bad_h = bob.post(
+        "/api/users/me/docker/containers",
+        headers=bh,
+        json={"image": "nginx:1.27-alpine", "hostname": "localhost"},
+    )
+    assert bad_h.status_code == 400
+
+    # Create with hostname
+    ok_c = bob.post(
+        "/api/users/me/docker/containers",
+        headers=bh,
+        json={
+            "name": "web1",
+            "hostname": "web-node-1",
+            "image": "nginx:1.27-alpine",
+            "network": "appnet",
+            "ports": [{"bind_ip": "127.0.0.1", "host_port": p_start, "container_port": 80, "protocol": "tcp"}],
+        },
+    )
+    assert ok_c.status_code == 200, ok_c.text
+
+    # Recreate with updated hostname + pull_image
+    rec = bob.post(
+        "/api/users/me/docker/containers/web1/recreate",
+        headers=bh,
+        json={"hostname": "web-node-2", "pull_image": True},
+    )
+    assert rec.status_code == 200, rec.text
+    assert rec.json()["job_id"]
+    assert any(
+        a == "docker.containers.recreate" and params.get("hostname") == "web-node-2"
+        for a, params in worker.calls
+    )

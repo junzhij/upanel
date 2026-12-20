@@ -16,6 +16,7 @@ from shared.validators import (
     validate_container_op,
     validate_container_ports,
     validate_container_volumes,
+    validate_docker_hostname,
     validate_docker_identifier,
     validate_docker_image_ref,
     validate_docker_name,
@@ -329,38 +330,29 @@ def list_containers(cfg: WorkerConfig, username: Any) -> dict[str, Any]:
     return {"containers": containers}
 
 
-def create_container(cfg: WorkerConfig, params: dict[str, Any]) -> dict[str, Any]:
-    uname, pw = _require_user_daemon(cfg, params.get("username"))
-    name = validate_docker_name(params.get("name"), label="Container name", required=False)
-    image = validate_docker_image_ref(params.get("image"))
-    ports = validate_container_ports(params.get("ports"))
-    env_pairs = validate_container_env(params.get("env"))
-    volumes = validate_container_volumes(params.get("volumes"), home_dir=pw.pw_dir)
-    restart_policy = validate_restart_policy(params.get("restart_policy"))
-
-    network = ""
-    if params.get("network"):
-        network = validate_docker_identifier(params.get("network"), label="Network")
-
-    cmd_tokens: list[str] = []
-    raw_cmd = params.get("command")
-    if isinstance(raw_cmd, str) and raw_cmd.strip():
-        if len(raw_cmd) > 2048 or any(ch in raw_cmd for ch in ("\x00", "\r", "\n")):
-            raise ValidationError("Command is too long or contains invalid characters")
-        try:
-            cmd_tokens = shlex.split(raw_cmd.strip())
-        except ValueError as exc:
-            raise ValidationError(f"Invalid command syntax: {exc}") from exc
-    elif isinstance(raw_cmd, list):
-        cmd_tokens = [str(x) for x in raw_cmd if str(x)]
-    if len(cmd_tokens) > 32:
-        raise ValidationError("Command has too many arguments (max 32)")
-
+def _build_container_run_args(
+    cfg: WorkerConfig,
+    pw: pwd.struct_passwd,
+    *,
+    name: str,
+    hostname: str,
+    image: str,
+    ports: list[dict[str, Any]],
+    env_pairs: list[tuple[str, str]],
+    volumes: list[dict[str, Any]],
+    network: str,
+    restart_policy: str,
+    cmd_tokens: list[str],
+) -> list[str]:
     args = ["run", "-d", "--restart", restart_policy]
     if name:
         args.extend(["--name", name])
+    if hostname:
+        args.extend(["--hostname", hostname])
     if network:
         args.extend(["--network", network])
+        if hostname and network not in _BUILTIN_NETWORKS:
+            args.extend(["--network-alias", hostname])
     for p in ports:
         args.extend(
             [
@@ -373,7 +365,6 @@ def create_container(cfg: WorkerConfig, params: dict[str, Any]) -> dict[str, Any
     for m in volumes:
         src = m["source"]
         if m["kind"] == "bind":
-            # If user didn't pre-create an existing file, ensure directory inside home_dir
             if not os.path.exists(src):
                 src = _ensure_safe_bind_dir(cfg, pw.pw_dir, src, pw.pw_uid, pw.pw_gid)
             else:
@@ -387,12 +378,271 @@ def create_container(cfg: WorkerConfig, params: dict[str, Any]) -> dict[str, Any
 
     args.append(image)
     args.extend(cmd_tokens)
+    return args
+
+
+def _parse_cmd_tokens(raw_cmd: Any) -> list[str]:
+    cmd_tokens: list[str] = []
+    if isinstance(raw_cmd, str) and raw_cmd.strip():
+        if len(raw_cmd) > 2048 or any(ch in raw_cmd for ch in ("\x00", "\r", "\n")):
+            raise ValidationError("Command is too long or contains invalid characters")
+        try:
+            cmd_tokens = shlex.split(raw_cmd.strip())
+        except ValueError as exc:
+            raise ValidationError(f"Invalid command syntax: {exc}") from exc
+    elif isinstance(raw_cmd, list):
+        cmd_tokens = [str(x) for x in raw_cmd if str(x)]
+    if len(cmd_tokens) > 32:
+        raise ValidationError("Command has too many arguments (max 32)")
+    return cmd_tokens
+
+
+def create_container(cfg: WorkerConfig, params: dict[str, Any]) -> dict[str, Any]:
+    uname, pw = _require_user_daemon(cfg, params.get("username"))
+    name = validate_docker_name(params.get("name"), label="Container name", required=False)
+    hostname = validate_docker_hostname(params.get("hostname"))
+    image = validate_docker_image_ref(params.get("image"))
+    ports = validate_container_ports(params.get("ports"))
+    env_pairs = validate_container_env(params.get("env"))
+    volumes = validate_container_volumes(params.get("volumes"), home_dir=pw.pw_dir)
+    restart_policy = validate_restart_policy(params.get("restart_policy"))
+
+    network = ""
+    if params.get("network"):
+        network = validate_docker_identifier(params.get("network"), label="Network")
+
+    cmd_tokens = _parse_cmd_tokens(params.get("command"))
+    args = _build_container_run_args(
+        cfg,
+        pw,
+        name=name,
+        hostname=hostname,
+        image=image,
+        ports=ports,
+        env_pairs=env_pairs,
+        volumes=volumes,
+        network=network,
+        restart_policy=restart_policy,
+        cmd_tokens=cmd_tokens,
+    )
 
     out, err = _run_docker_cli(cfg, uname, pw, args, timeout=300.0)
     lines = [ln.strip() for ln in out.splitlines() if ln.strip()]
     cid = lines[-1] if lines else ""
     log = "\n".join(filter(None, [err, out])).strip()
-    return {"container_id": cid, "short_id": cid[:12], "log": log or f"Started {cid[:12]}"}
+    return {
+        "container_id": cid,
+        "short_id": cid[:12],
+        "hostname": hostname,
+        "log": log or f"Started {cid[:12]}",
+    }
+
+
+def _parse_host_port_bindings(host_cfg: dict[str, Any]) -> list[dict[str, Any]]:
+    bindings: list[dict[str, Any]] = []
+    raw_map = host_cfg.get("PortBindings") or {}
+    if not isinstance(raw_map, dict):
+        return bindings
+    for c_spec, host_entries in raw_map.items():
+        if not isinstance(c_spec, str) or not isinstance(host_entries, list):
+            continue
+        c_port_str, _, proto = c_spec.partition("/")
+        if not c_port_str.isdigit():
+            continue
+        c_port = int(c_port_str)
+        protocol = (proto or "tcp").lower()
+        for entry in host_entries:
+            if not isinstance(entry, dict):
+                continue
+            hp_str = str(entry.get("HostPort") or "").strip()
+            if not hp_str.isdigit():
+                continue
+            bind_ip = str(entry.get("HostIp") or "").strip() or "0.0.0.0"
+            if bind_ip in ("::", "[::]", ""):
+                bind_ip = "0.0.0.0"
+            bindings.append(
+                {
+                    "bind_ip": bind_ip,
+                    "host_port": int(hp_str),
+                    "container_port": c_port,
+                    "protocol": protocol,
+                }
+            )
+    return bindings
+
+
+def recreate_container(cfg: WorkerConfig, params: dict[str, Any]) -> dict[str, Any]:
+    uname, pw = _require_user_daemon(cfg, params.get("username"))
+    target_cid = validate_docker_identifier(params.get("container"), label="Container")
+    pull_before = bool(params.get("pull_image", False))
+
+    insp_out, _ = _run_docker_cli(cfg, uname, pw, ["inspect", "--", target_cid], timeout=15.0)
+    arr = json.loads(insp_out)
+    if not isinstance(arr, list) or not arr:
+        raise RuntimeError("Container not found")
+    old = arr[0]
+    old_id = str(old.get("Id") or target_cid)
+    old_short = old_id[:12]
+    old_name = str(old.get("Name") or "").lstrip("/")
+    old_cfg = old.get("Config") or {}
+    old_host_cfg = old.get("HostConfig") or {}
+    old_state = old.get("State") or {}
+    old_labels = old_cfg.get("Labels") or {}
+    if isinstance(old_labels, dict) and old_labels.get("upanel.db.engine"):
+        raise ValidationError("该容器由「数据库」模块托管，请在数据库面板中管理")
+
+    was_running = bool(old_state.get("Running"))
+    old_net_map = (old.get("NetworkSettings") or {}).get("Networks") or {}
+    old_net_names = list(old_net_map.keys()) if isinstance(old_net_map, dict) else []
+
+    raw_name = params.get("name")
+    name = validate_docker_name(
+        old_name if raw_name is None else raw_name,
+        label="Container name",
+        required=False,
+    )
+
+    if "hostname" in params and params.get("hostname") is not None:
+        hostname = validate_docker_hostname(params.get("hostname"))
+    else:
+        existing_host = str(old_cfg.get("Hostname") or "").strip()
+        hostname = "" if existing_host == old_short else validate_docker_hostname(existing_host)
+
+    image = validate_docker_image_ref(params.get("image") or old_cfg.get("Image"))
+
+    if "ports" in params and params.get("ports") is not None:
+        ports = validate_container_ports(params.get("ports"))
+    else:
+        ports = validate_container_ports(_parse_host_port_bindings(old_host_cfg))
+
+    if "env" in params and params.get("env") is not None:
+        env_pairs = validate_container_env(params.get("env"))
+    else:
+        raw_env_list = []
+        for item in old_cfg.get("Env") or []:
+            if isinstance(item, str) and "=" in item:
+                k, v = item.split("=", 1)
+                raw_env_list.append({"key": k, "value": v})
+        env_pairs = validate_container_env(raw_env_list)
+
+    if "volumes" in params and params.get("volumes") is not None:
+        volumes = validate_container_volumes(params.get("volumes"), home_dir=pw.pw_dir)
+    else:
+        inferred_vols: list[dict[str, Any]] = []
+        for m in old.get("Mounts") or []:
+            mtype = str(m.get("Type") or "")
+            dst = str(m.get("Destination") or "")
+            ro = not bool(m.get("RW", True))
+            if mtype == "volume" and m.get("Name"):
+                inferred_vols.append({"source": str(m["Name"]), "target": dst, "readonly": ro})
+            elif mtype == "bind" and m.get("Source"):
+                inferred_vols.append({"source": str(m["Source"]), "target": dst, "readonly": ro})
+        volumes = validate_container_volumes(inferred_vols, home_dir=pw.pw_dir)
+
+    restart_policy = validate_restart_policy(
+        params.get("restart_policy")
+        or (old_host_cfg.get("RestartPolicy") or {}).get("Name")
+        or "unless-stopped"
+    )
+
+    if "network" in params and params.get("network") is not None:
+        network = (
+            validate_docker_identifier(params.get("network"), label="Network")
+            if str(params.get("network")).strip()
+            else ""
+        )
+        extra_networks: list[str] = []
+    else:
+        network = old_net_names[0] if old_net_names else ""
+        extra_networks = [n for n in old_net_names[1:] if n not in _BUILTIN_NETWORKS]
+
+    if "command" in params and params.get("command") is not None:
+        cmd_tokens = _parse_cmd_tokens(params.get("command"))
+    else:
+        cmd_tokens = _parse_cmd_tokens(old_cfg.get("Cmd") or [])
+
+    run_args = _build_container_run_args(
+        cfg,
+        pw,
+        name=name,
+        hostname=hostname,
+        image=image,
+        ports=ports,
+        env_pairs=env_pairs,
+        volumes=volumes,
+        network=network,
+        restart_policy=restart_policy,
+        cmd_tokens=cmd_tokens,
+    )
+
+    logs: list[str] = []
+    if pull_before:
+        logs.append(f"$ docker pull {image}")
+        p_out, p_err = _run_docker_cli(cfg, uname, pw, ["pull", image], timeout=300.0)
+        if p_out or p_err:
+            logs.append("\n".join(filter(None, [p_out, p_err])).strip())
+
+    # Safe rename + stop before creating replacement so failures roll back cleanly
+    backup_name = f"{old_name[:40] or old_short}__recreate_{os.urandom(3).hex()}"
+    if was_running:
+        logs.append(f"$ docker stop {old_name or old_short}")
+        _run_docker_cli(cfg, uname, pw, ["stop", "--", old_id], timeout=60.0)
+    _run_docker_cli(cfg, uname, pw, ["rename", "--", old_id, backup_name], timeout=15.0)
+
+    new_cid = ""
+    try:
+        logs.append(f"$ docker run -d --name {name or '(auto)'} {f'--hostname {hostname} ' if hostname else ''}{image}")
+        r_out, r_err = _run_docker_cli(cfg, uname, pw, run_args, timeout=300.0)
+        out_lines = [ln.strip() for ln in r_out.splitlines() if ln.strip()]
+        new_cid = out_lines[-1] if out_lines else ""
+        if r_err:
+            logs.append(r_err.strip())
+        if new_cid:
+            logs.append(f"Created new container {new_cid[:12]}")
+            for extra_net in extra_networks:
+                conn_args = ["network", "connect"]
+                if hostname:
+                    conn_args.extend(["--alias", hostname])
+                conn_args.extend(["--", extra_net, new_cid])
+                try:
+                    _run_docker_cli(cfg, uname, pw, conn_args, timeout=15.0)
+                except Exception as exc:
+                    logs.append(f"Warning: failed to reconnect network {extra_net}: {exc}")
+    except Exception as exc:
+        # Roll back: remove partial new container (if any), restore old name & running state
+        if new_cid:
+            try:
+                _run_docker_cli(cfg, uname, pw, ["rm", "-f", "--", new_cid], timeout=20.0)
+            except Exception:
+                pass
+        if old_name:
+            try:
+                _run_docker_cli(cfg, uname, pw, ["rename", "--", old_id, old_name], timeout=15.0)
+            except Exception:
+                pass
+        if was_running:
+            try:
+                _run_docker_cli(cfg, uname, pw, ["start", "--", old_id], timeout=30.0)
+            except Exception:
+                pass
+        raise RuntimeError(f"重新创建失败（已自动回滚恢复原容器）：{exc}") from exc
+
+    # Clean up backup container after replacement succeeded
+    try:
+        _run_docker_cli(cfg, uname, pw, ["rm", "-f", "--", backup_name], timeout=30.0)
+        logs.append(f"Removed old container {old_short}")
+    except Exception as exc:
+        logs.append(f"Warning: failed to remove old container {backup_name}: {exc}")
+
+    return {
+        "recreated": True,
+        "old_id": old_id,
+        "container_id": new_cid,
+        "short_id": new_cid[:12],
+        "name": name,
+        "hostname": hostname,
+        "log": "\n".join(filter(None, logs)),
+    }
 
 
 def container_action(
@@ -444,9 +694,12 @@ def container_inspect(cfg: WorkerConfig, username: Any, container: Any) -> dict[
     if not isinstance(arr, list) or not arr:
         raise RuntimeError("Container not found")
     obj = arr[0]
+    full_id = str(obj.get("Id") or "")
+    short_id = full_id[:12]
     config = obj.get("Config") or {}
     host_cfg = obj.get("HostConfig") or {}
     state_obj = obj.get("State") or {}
+    labels = config.get("Labels") if isinstance(config.get("Labels"), dict) else {}
     net_settings = (obj.get("NetworkSettings") or {}).get("Networks") or {}
     nets = [
         {
@@ -455,12 +708,18 @@ def container_inspect(cfg: WorkerConfig, username: Any, container: Any) -> dict[
             "ipv6": (v or {}).get("GlobalIPv6Address") or "",
             "gateway": (v or {}).get("Gateway") or "",
             "mac": (v or {}).get("MacAddress") or "",
+            "aliases": [
+                str(a)
+                for a in ((v or {}).get("Aliases") or [])
+                if isinstance(a, str) and a and a != short_id
+            ],
         }
         for k, v in net_settings.items()
     ]
     mounts = [
         {
             "type": m.get("Type") or "",
+            "volume_name": m.get("Name") or "",
             "source": m.get("Source") or m.get("Name") or "",
             "destination": m.get("Destination") or "",
             "rw": bool(m.get("RW", True)),
@@ -468,8 +727,9 @@ def container_inspect(cfg: WorkerConfig, username: Any, container: Any) -> dict[
         for m in (obj.get("Mounts") or [])
     ]
     return {
-        "id": str(obj.get("Id") or ""),
+        "id": full_id,
         "name": str(obj.get("Name") or "").lstrip("/"),
+        "hostname": str(config.get("Hostname") or ""),
         "image": str(config.get("Image") or ""),
         "created": str(obj.get("Created") or ""),
         "state": {
@@ -485,8 +745,11 @@ def container_inspect(cfg: WorkerConfig, username: Any, container: Any) -> dict[
         "cmd": config.get("Cmd") or [],
         "workdir": config.get("WorkingDir") or "",
         "env": config.get("Env") or [],
+        "port_bindings": _parse_host_port_bindings(host_cfg),
         "mounts": mounts,
         "networks": nets,
+        "labels": labels,
+        "is_db_managed": bool(labels.get("upanel.db.engine")),
     }
 
 

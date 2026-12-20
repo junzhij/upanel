@@ -661,7 +661,7 @@ html.theme-anim *::after {
 .bento-shell {
   --sb-gap: 10px;
   --sb-collapsed: 66px;
-  --sb-expanded: 252px;
+  --sb-expanded: 268px;
   display: flex;
   min-height: 100vh;
 }
@@ -725,12 +725,12 @@ html.theme-anim *::after {
 }
 
 .sb-header {
-  height: 44px;
+  height: 46px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 4px;
+  gap: 10px;
+  margin-bottom: 10px;
   flex-shrink: 0;
 }
 
@@ -751,7 +751,7 @@ html.theme-anim *::after {
 .sb-brand-text {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 3px;
   min-width: 0;
   line-height: 1.2;
 }
@@ -766,7 +766,7 @@ html.theme-anim *::after {
   font-size: 11px;
   color: var(--muted);
   white-space: nowrap;
-  max-width: 150px;
+  max-width: 160px;
 }
 
 .sb-icon-btn {
@@ -814,12 +814,12 @@ html.theme-anim *::after {
   flex: 1;
   min-height: 0;
   margin: 0 -12px;
-  padding: 4px 12px 10px;
+  padding: 4px 12px 12px;
   overflow-y: auto;
   overflow-x: hidden;
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
   scrollbar-width: none;
   -ms-overflow-style: none;
   /* soft edges when the list scrolls under header / account card */
@@ -835,7 +835,7 @@ html.theme-anim *::after {
   left: 12px;
   right: 12px;
   height: 36px;
-  border-radius: 10px;
+  border-radius: 11px;
   background: var(--primary-soft);
   box-shadow: inset 0 0 0 1px var(--primary-soft);
   opacity: 0;
@@ -861,10 +861,10 @@ html.theme-anim *::after {
 
 .nav-group-label {
   position: relative;
-  height: 30px;
+  height: 32px;
   display: flex;
   align-items: flex-end;
-  padding: 0 12px 7px;
+  padding: 0 12px 9px;
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.04em;
@@ -875,14 +875,14 @@ html.theme-anim *::after {
 }
 .nav-group-label > span { opacity: 0.85; }
 .nav-group-label:first-child { height: 22px; }
-.nav-btn + .nav-group-label { margin-top: 6px; }
+.nav-btn + .nav-group-label { margin-top: 8px; }
 
 .bento-shell.sb-floating:not(.sb-float-open) .nav-group-label::after {
   content: "";
   position: absolute;
   left: 10px;
   right: 10px;
-  bottom: 12px;
+  bottom: 14px;
   height: 1px;
   background: var(--border-strong);
   opacity: 0.7;
@@ -897,8 +897,8 @@ html.theme-anim *::after {
   text-align: left;
   width: 100%;
   height: 36px;
-  padding: 0 10px 0 11px;
-  border-radius: 10px;
+  padding: 0 12px 0 11px;
+  border-radius: 11px;
   cursor: pointer;
   font-family: inherit;
   font-size: 13.5px;
@@ -907,7 +907,7 @@ html.theme-anim *::after {
   line-height: 1;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 13px;
   white-space: nowrap;
   flex-shrink: 0;
   position: relative;
@@ -939,29 +939,32 @@ html.theme-anim *::after {
 
 /* ---- Account card (profile + utilities) ---- */
 .sb-bottom {
-  margin-top: 6px;
+  margin-top: 10px;
   flex-shrink: 0;
 }
 
 .sb-account {
   background: var(--surface-2);
   border: 1px solid var(--border);
-  border-radius: 14px;
-  padding: 4px;
-  transition: background 0.3s var(--ease-out), border-color 0.3s var(--ease-out), box-shadow 0.3s var(--ease-out);
+  border-radius: 16px;
+  padding: 8px;
+  transition:
+    background 0.3s var(--ease-out),
+    border-color 0.3s var(--ease-out),
+    padding 0.42s var(--ease-out);
 }
 
 .sb-profile {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding-right: 6px;
-  min-height: 34px;
+  gap: 11px;
+  padding-right: 2px;
+  min-height: 36px;
 }
 
 .avatar-squircle {
-  width: 32px;
-  height: 32px;
+  width: 34px;
+  height: 34px;
   border-radius: 10px;
   background: linear-gradient(140deg, var(--primary-soft-2), var(--primary-soft));
   color: var(--primary);
@@ -980,12 +983,12 @@ html.theme-anim *::after {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
 }
 .sb-profile-top {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
 }
 .sb-profile-top .badge {
@@ -998,7 +1001,7 @@ html.theme-anim *::after {
 .sb-profile-name {
   min-width: 0;
   font-weight: 650;
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.2;
   color: var(--text);
 }
@@ -1022,11 +1025,11 @@ html.theme-anim *::after {
   overflow: hidden;
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
 }
 .sb-tools > .sb-footer {
-  margin-top: 4px;
-  padding-top: 4px;
+  margin-top: 8px;
+  padding-top: 6px;
   border-top: 1px solid var(--border);
 }
 
@@ -1036,7 +1039,7 @@ html.theme-anim *::after {
   border: none;
   background: transparent;
   color: var(--muted);
-  height: 30px;
+  height: 32px;
   min-width: 0;
   border-radius: 9px;
   cursor: pointer;
@@ -1061,6 +1064,7 @@ html.theme-anim *::after {
 .bento-shell.sb-floating:not(.sb-float-open) .sb-account {
   background: transparent;
   border-color: transparent;
+  padding: 2px;
 }
 .bento-shell.sb-floating:not(.sb-float-open) .sb-tools {
   grid-template-rows: 0fr;
@@ -1069,34 +1073,37 @@ html.theme-anim *::after {
 }
 
 /* ---- Short viewports: tighten vertical rhythm ---- */
-@media (max-height: 940px) and (min-width: 901px) {
+@media (max-height: 860px) and (min-width: 901px) {
   .app-sidebar { padding: 10px 12px; }
-  .sb-header { height: 40px; margin-bottom: 2px; }
-  .nav-group-label { height: 26px; padding-bottom: 6px; }
-  .nav-group-label:first-child { height: 20px; }
+  .sb-header { height: 42px; margin-bottom: 6px; }
+  .sb-nav { gap: 1px; }
+  .nav-group-label { height: 28px; padding-bottom: 8px; }
+  .nav-group-label:first-child { height: 22px; }
   .nav-btn,
-  .nav-indicator { height: 34px; }
-  .nav-btn + .nav-group-label { margin-top: 4px; }
+  .nav-indicator { height: 35px; }
+  .nav-btn + .nav-group-label { margin-top: 6px; }
+  .sb-account { padding: 6px; }
+  .sb-tools > .sb-footer { margin-top: 6px; padding-top: 5px; }
 }
 
-@media (max-height: 780px) and (min-width: 901px) {
+@media (max-height: 760px) and (min-width: 901px) {
   .app-sidebar { padding: 8px 12px; }
-  .sb-header { height: 34px; }
+  .sb-header { height: 36px; margin-bottom: 4px; }
   .brand-mark { width: 30px; height: 30px; font-size: 13.5px; border-radius: 9px; }
   .sb-brand { margin-left: 5px; }
-  .sb-nav { padding-top: 2px; padding-bottom: 6px; }
-  .nav-group-label { height: 20px; padding-bottom: 4px; font-size: 10.5px; }
-  .nav-group-label:first-child { height: 16px; }
+  .sb-nav { gap: 1px; padding-top: 2px; padding-bottom: 8px; }
+  .nav-group-label { height: 24px; padding-bottom: 6px; font-size: 10.5px; }
+  .nav-group-label:first-child { height: 18px; }
   .nav-btn,
-  .nav-indicator { height: 29px; border-radius: 8px; }
-  .nav-btn { font-size: 12.5px; }
+  .nav-indicator { height: 31px; border-radius: 9px; }
+  .nav-btn { font-size: 13px; }
   .nav-btn svg { width: 17px; height: 17px; }
-  .nav-btn + .nav-group-label { margin-top: 2px; }
-  .sb-bottom { margin-top: 4px; }
-  .sb-account { padding: 3px; border-radius: 12px; }
-  .sb-profile { min-height: 30px; }
-  .avatar-squircle { width: 30px; height: 30px; border-radius: 9px; font-size: 12.5px; }
-  .sb-util-btn { height: 26px; }
+  .nav-btn + .nav-group-label { margin-top: 4px; }
+  .sb-bottom { margin-top: 6px; }
+  .sb-account { padding: 5px; border-radius: 14px; }
+  .sb-profile { min-height: 32px; }
+  .avatar-squircle { width: 32px; height: 32px; border-radius: 9px; font-size: 12.5px; }
+  .sb-util-btn { height: 28px; }
 }
 
 .shell-content {
@@ -1154,7 +1161,7 @@ html.theme-anim *::after {
   .app-sidebar,
   .bento-shell.sb-floating .app-sidebar,
   .bento-shell.sb-floating.sb-float-open .app-sidebar {
-    width: 276px;
+    width: 284px;
     transform: translateX(calc(-100% - 24px));
     box-shadow: none;
   }
@@ -1168,9 +1175,15 @@ html.theme-anim *::after {
   .bento-shell.sb-floating:not(.sb-float-open) .sb-account {
     background: var(--surface-2);
     border-color: var(--border);
+    padding: 8px;
   }
   .bento-shell.sb-floating:not(.sb-float-open) .sb-tools { grid-template-rows: 1fr; opacity: 1; }
   .sb-util-btn { height: 34px; }
+  .sb-nav { gap: 1px; }
+  .nav-btn,
+  .nav-indicator { height: 35px; }
+  .nav-group-label { height: 28px; padding-bottom: 8px; }
+  .nav-btn + .nav-group-label { margin-top: 6px; }
 
   .bento-shell.sb-mobile-open .app-sidebar {
     transform: translateX(0);

@@ -60,7 +60,14 @@ const ICONS = {
   pin: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>`,
   pinFilled: `<svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>`,
   menu: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>`,
+  sun: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>`,
+  close: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>`,
+  check: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>`,
+  alert: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 7v6M12 17h.01"/></svg>`,
 };
+
+const prefersReducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+const themeIcon = () => `<span class="ico-moon">${ICONS.theme}</span><span class="ico-sun">${ICONS.sun}</span>`;
 
 function esc(val) {
   return String(val ?? "")
@@ -167,11 +174,36 @@ function roleBadge(role) {
 }
 
 function toast(msg, kind = "ok") {
+  const ms = kind === "err" ? 5600 : 3600;
   const el = document.createElement("div");
   el.className = `toast ${kind}`;
-  el.textContent = msg;
+  el.setAttribute("role", kind === "err" ? "alert" : "status");
+  el.style.setProperty("--toast-ms", `${ms}ms`);
+  const icon = document.createElement("span");
+  icon.className = "toast-icon";
+  icon.innerHTML = kind === "err" ? ICONS.alert : ICONS.check;
+  const text = document.createElement("span");
+  text.className = "toast-msg";
+  text.textContent = msg;
+  const bar = document.createElement("span");
+  bar.className = "toast-progress";
+  el.append(icon, text, bar);
   toastRoot.appendChild(el);
-  setTimeout(() => el.remove(), 4000);
+  while (toastRoot.children.length > 5) toastRoot.firstElementChild.remove();
+
+  let removed = false;
+  const dismiss = () => {
+    if (removed) return;
+    removed = true;
+    el.style.setProperty("--toast-h", `${el.offsetHeight}px`);
+    el.classList.add("leaving");
+    const done = () => el.remove();
+    el.addEventListener("animationend", done, { once: true });
+    setTimeout(done, 450);
+  };
+  bar.addEventListener("animationend", dismiss, { once: true });
+  el.addEventListener("click", dismiss);
+  if (prefersReducedMotion()) setTimeout(dismiss, ms);
 }
 
 async function copyText(text) {
@@ -229,14 +261,15 @@ function openModal(title, bodyHtml, { onMount, onClose = null, backdropClose = t
   const sizeCls = size === "lg" ? "modal-lg" : size === "sm" ? "modal-sm" : "";
   modalRoot.innerHTML = `
     <div class="modal-card ${sizeCls}">
-      <div class="row-between" style="margin-bottom:14px">
+      <div class="modal-head">
         <h3>${esc(title)}</h3>
-        <button class="btn btn-sm btn-ghost" id="modal-close-x" aria-label="关闭">✕</button>
+        <button type="button" class="modal-close" id="modal-close-x" aria-label="关闭">${ICONS.close}</button>
       </div>
       <div id="modal-body">${bodyHtml}</div>
     </div>
   `;
   modalRoot.classList.remove("hidden");
+  document.body.style.overflow = "hidden";
   state.modalOnClose = onClose;
   document.getElementById("modal-close-x").onclick = closeModal;
   modalRoot.onclick = (e) => {
@@ -252,8 +285,23 @@ function closeModal() {
   }
   const cb = state.modalOnClose;
   state.modalOnClose = null;
+  const card = modalRoot.querySelector(".modal-card");
+  if (card && !modalRoot.classList.contains("hidden") && !prefersReducedMotion()) {
+    // Move the live card into a non-interactive ghost layer so it can animate out
+    // while the real modal root is synchronously cleared (keeps old semantics).
+    card.querySelectorAll("[id]").forEach((n) => n.removeAttribute("id"));
+    const ghost = document.createElement("div");
+    ghost.className = "modal-ghost";
+    ghost.setAttribute("aria-hidden", "true");
+    ghost.appendChild(card);
+    document.body.appendChild(ghost);
+    const drop = () => ghost.remove();
+    ghost.addEventListener("animationend", (e) => { if (e.target === ghost) drop(); });
+    setTimeout(drop, 320);
+  }
   modalRoot.classList.add("hidden");
   modalRoot.innerHTML = "";
+  document.body.style.overflow = "";
   if (cb) cb();
 }
 
@@ -676,15 +724,103 @@ function disposeTerminalRuntime({ sendDetach = true } = {}) {
   }
 }
 
-function toggleTheme() {
-  const cur = document.documentElement.getAttribute("data-theme");
+function toggleTheme(evt) {
+  const root = document.documentElement;
+  const cur = root.getAttribute("data-theme");
   const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
   const isDark = cur ? cur === "dark" : prefersDark;
   const next = isDark ? "light" : "dark";
-  document.documentElement.setAttribute("data-theme", next);
-  localStorage.setItem("upanel_theme", next);
-  window.dispatchEvent(new CustomEvent("upanel-theme-change"));
+  const apply = () => {
+    root.setAttribute("data-theme", next);
+    localStorage.setItem("upanel_theme", next);
+    window.dispatchEvent(new CustomEvent("upanel-theme-change"));
+  };
+
+  if (prefersReducedMotion()) {
+    apply();
+    return;
+  }
+  if (!document.startViewTransition) {
+    root.classList.add("theme-anim");
+    apply();
+    setTimeout(() => root.classList.remove("theme-anim"), 420);
+    return;
+  }
+  let x = window.innerWidth / 2;
+  let y = 0;
+  const btn = evt?.currentTarget;
+  if (btn?.getBoundingClientRect) {
+    const r = btn.getBoundingClientRect();
+    x = r.left + r.width / 2;
+    y = r.top + r.height / 2;
+  }
+  const radius = Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y));
+  const transition = document.startViewTransition(apply);
+  transition.ready
+    .then(() => {
+      root.animate(
+        { clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${radius}px at ${x}px ${y}px)`] },
+        { duration: 560, easing: "cubic-bezier(0.22, 1, 0.36, 1)", pseudoElement: "::view-transition-new(root)" }
+      );
+    })
+    .catch(() => {});
 }
+
+/* Motion helpers */
+function playViewEnter(el) {
+  if (!el || prefersReducedMotion()) return;
+  el.classList.remove("view-enter");
+  void el.offsetWidth; // restart animations
+  el.classList.add("view-enter");
+  clearTimeout(el._viewEnterTimer);
+  el._viewEnterTimer = setTimeout(() => el.classList.remove("view-enter"), 1400);
+}
+
+const routeProgress = {
+  timer: null,
+  el() {
+    return document.getElementById("route-progress");
+  },
+  start() {
+    const el = this.el();
+    if (!el) return;
+    clearTimeout(this.timer);
+    el.classList.remove("done", "active");
+    void el.offsetWidth;
+    el.classList.add("active");
+  },
+  done() {
+    const el = this.el();
+    if (!el) return;
+    el.classList.add("done");
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => el.classList.remove("active", "done"), 380);
+  },
+};
+
+function syncNavIndicator({ instant = false } = {}) {
+  const nav = document.querySelector("#app-sidebar .sb-nav");
+  const ind = nav?.querySelector(".nav-indicator");
+  if (!ind) return;
+  const active = nav.querySelector(".nav-btn.active");
+  if (!active) {
+    ind.style.opacity = "0";
+    return;
+  }
+  if (instant) ind.style.transition = "none";
+  ind.style.height = `${active.offsetHeight}px`;
+  ind.style.transform = `translateY(${active.offsetTop}px)`;
+  ind.style.opacity = "1";
+  if (instant) {
+    void ind.offsetWidth;
+    ind.style.transition = "";
+  }
+}
+
+window.addEventListener("resize", () => {
+  clearTimeout(syncNavIndicator._t);
+  syncNavIndicator._t = setTimeout(() => syncNavIndicator({ instant: true }), 80);
+});
 
 function parseHash() {
   const raw = location.hash.replace(/^#/, "") || "/";
@@ -696,8 +832,9 @@ function parseHash() {
 function renderLogin() {
   appEl.innerHTML = `
     <div class="auth-wrap">
+      <div class="auth-grid" aria-hidden="true"></div>
       <form class="auth-card" id="login-form">
-        <div class="brand" style="margin-bottom:18px">
+        <div class="brand" style="margin-bottom:22px">
           <span class="brand-mark">U</span>
           <span>Upanel</span>
         </div>
@@ -713,13 +850,17 @@ function renderLogin() {
         </div>
         <div id="login-err" class="small" style="color:var(--danger);margin-bottom:10px"></div>
         <button class="btn btn-primary" style="width:100%" type="submit">登录</button>
+        <div class="auth-foot">安全会话 · 仅限授权用户访问</div>
       </form>
     </div>
   `;
   document.getElementById("login-form").onsubmit = async (e) => {
     e.preventDefault();
     const errEl = document.getElementById("login-err");
+    const submitBtn = e.target.querySelector('button[type="submit"]');
     errEl.textContent = "";
+    submitBtn.disabled = true;
+    submitBtn.innerHTML = `<span class="spinner" style="width:15px;height:15px;background:conic-gradient(from 0deg,transparent,#fff 300deg,transparent)"></span>正在登录…`;
     try {
       const data = await api("/api/auth/login", {
         method: "POST",
@@ -733,6 +874,13 @@ function renderLogin() {
       await renderShell();
     } catch (err) {
       errEl.textContent = err.message;
+      submitBtn.disabled = false;
+      submitBtn.textContent = "登录";
+      const card = document.getElementById("login-form");
+      card?.animate(
+        [{ transform: "translateX(0)" }, { transform: "translateX(-8px)" }, { transform: "translateX(7px)" }, { transform: "translateX(-4px)" }, { transform: "translateX(0)" }],
+        { duration: 380, easing: "cubic-bezier(0.36, 0.07, 0.19, 0.97)" }
+      );
     }
   };
 }
@@ -745,6 +893,7 @@ async function renderActivate(token) {
   } catch (err) {
     appEl.innerHTML = `
       <div class="auth-wrap">
+        <div class="auth-grid" aria-hidden="true"></div>
         <div class="auth-card">
           <h1>链接无效或已过期</h1>
           <p class="sub">${esc(err.message)}</p>
@@ -761,6 +910,7 @@ async function renderActivate(token) {
   const isReset = info.purpose === "reset_password";
   appEl.innerHTML = `
     <div class="auth-wrap">
+      <div class="auth-grid" aria-hidden="true"></div>
       <form class="auth-card" id="act-form">
         <div class="brand" style="margin-bottom:18px">
           <span class="brand-mark">U</span>
@@ -840,6 +990,7 @@ function syncSidebarActive() {
   document.querySelectorAll("#app-sidebar [data-nav]").forEach((btn) => {
     btn.classList.toggle("active", btn.getAttribute("data-nav") === state.section);
   });
+  syncNavIndicator();
 }
 
 async function navigateTo(nextSection) {
@@ -902,6 +1053,7 @@ async function renderShell() {
 
   appEl.innerHTML = `
     <div class="bento-shell ${pinned ? "sb-pinned" : "sb-floating"}" id="bento-shell">
+      <div class="route-progress" id="route-progress" aria-hidden="true"></div>
       <div class="sidebar-backdrop" id="sb-backdrop"></div>
       <div class="sidebar-slot" aria-hidden="true"></div>
 
@@ -925,7 +1077,8 @@ async function renderShell() {
           </button>
         </div>
 
-        <nav class="sb-nav">
+        <nav class="sb-nav has-indicator">
+          <span class="nav-indicator" aria-hidden="true"></span>
           <div class="nav-group-label"><span class="sb-fade">${state.impersonate ? `代管 · ${esc(state.impersonate)}` : "工作台"}</span></div>
           ${userNav.map(renderNavBtn).join("")}
           ${
@@ -939,7 +1092,7 @@ async function renderShell() {
         <div class="sb-bottom">
           <div class="sb-footer">
             <button class="sb-util-btn" id="sb-refresh" title="刷新当前页面" aria-label="刷新当前页面">${ICONS.refresh}</button>
-            <button class="sb-util-btn" id="sb-theme" title="切换明暗主题" aria-label="切换明暗主题">${ICONS.theme}</button>
+            <button class="sb-util-btn" id="sb-theme" title="切换明暗主题" aria-label="切换明暗主题">${themeIcon()}</button>
             <button class="sb-util-btn" id="sb-chpw" title="修改密码" aria-label="修改密码">${ICONS.lock}</button>
             <button class="sb-util-btn danger" id="sb-logout" title="退出登录" aria-label="退出登录">${ICONS.logout}</button>
           </div>
@@ -967,14 +1120,24 @@ async function renderShell() {
           </div>
           <div class="row" style="gap:4px">
             <button class="sb-icon-btn" id="m-refresh" title="刷新">${ICONS.refresh}</button>
-            <button class="sb-icon-btn" id="m-theme" title="切换主题">${ICONS.theme}</button>
+            <button class="sb-icon-btn" id="m-theme" title="切换主题">${themeIcon()}</button>
             <button class="sb-icon-btn" id="m-logout" title="退出登录">${ICONS.logout}</button>
           </div>
         </header>
         ${banner}
         <div class="main-wrap">
-          <main class="main-col" id="main-col">
-            <div class="card muted"><div class="row"><div class="spinner"></div><span>加载中…</span></div></div>
+          <main class="main-col" id="main-col" aria-busy="true">
+            <div class="skeleton-stack" aria-label="加载中">
+              <div style="display:flex;flex-direction:column;gap:10px;padding:4px 2px">
+                <div class="skeleton skeleton-title"></div>
+                <div class="skeleton skeleton-sub"></div>
+              </div>
+              <div class="skeleton skeleton-card" style="height:210px"></div>
+              <div class="grid-2">
+                <div class="skeleton skeleton-card"></div>
+                <div class="skeleton skeleton-card"></div>
+              </div>
+            </div>
           </main>
         </div>
       </div>
@@ -1088,6 +1251,7 @@ async function renderShell() {
     };
   });
 
+  requestAnimationFrame(() => syncNavIndicator({ instant: true }));
   await renderSection();
 }
 
@@ -1134,6 +1298,10 @@ async function renderSection() {
   disposeTerminalRuntime();
   const main = document.getElementById("main-col");
   if (!main) return;
+  const seq = (renderSection._seq = (renderSection._seq || 0) + 1);
+  main.classList.add("is-loading");
+  main.setAttribute("aria-busy", "true");
+  routeProgress.start();
   try {
     if (!state.section.startsWith("admin-") && state.section !== "telemetry") {
       const prof = await api(`/api/users/${targetSlug()}/profile`);
@@ -1188,6 +1356,13 @@ async function renderSection() {
     }
   } catch (err) {
     main.innerHTML = `<div class="card"><h3 style="color:var(--danger)">加载失败</h3><p class="muted" style="margin:0">${esc(err.message)}</p></div>`;
+  } finally {
+    if (seq === renderSection._seq) {
+      main.classList.remove("is-loading");
+      main.removeAttribute("aria-busy");
+      routeProgress.done();
+      playViewEnter(main);
+    }
   }
 }
 
@@ -1424,6 +1599,8 @@ function formatClockTick(tsSec, spanSec) {
 function createTelemetryChart(canvas, tooltipEl, { kind = "pct", lines = [], fixedMax = null }) {
   let payload = { ts: [], seriesMap: {} };
   let hoverIdx = -1;
+  let revealStart = 0;
+  let revealRaf = 0;
 
   const drawSmoothPath = (ctx, pts) => {
     if (pts.length === 0) return;
@@ -1524,6 +1701,24 @@ function createTelemetryChart(canvas, tooltipEl, { kind = "pct", lines = [], fix
       return padT + plotH - (clamped / (maxY || 1)) * plotH;
     };
 
+    // First-paint reveal: sweep the series in from the left
+    if (!revealStart) revealStart = prefersReducedMotion() ? -1 : performance.now();
+    let reveal = 1;
+    if (revealStart > 0) {
+      const t = Math.min(1, (performance.now() - revealStart) / 900);
+      reveal = 1 - Math.pow(1 - t, 3);
+      if (t < 1) {
+        cancelAnimationFrame(revealRaf);
+        revealRaf = requestAnimationFrame(render);
+      } else {
+        revealStart = -1;
+      }
+    }
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, padL + plotW * reveal + 2, h);
+    ctx.clip();
+
     const computedPts = {};
     for (const ln of lines) {
       const arr = payload.seriesMap[ln.key] || [];
@@ -1562,6 +1757,7 @@ function createTelemetryChart(canvas, tooltipEl, { kind = "pct", lines = [], fix
       ctx.stroke();
       ctx.restore();
     }
+    ctx.restore();
 
     // Hover crosshair & tooltip
     if (hoverIdx >= 0 && hoverIdx < n) {
@@ -1655,6 +1851,7 @@ function createTelemetryChart(canvas, tooltipEl, { kind = "pct", lines = [], fix
     },
     destroy() {
       ro.disconnect();
+      cancelAnimationFrame(revealRaf);
       window.removeEventListener("upanel-theme-change", onTheme);
     },
   };

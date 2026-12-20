@@ -70,6 +70,7 @@ class WorkerConfig:
     worker_token: str = ""
     base_home: str = "/mnt/data/home"
     archive_dir: str = "/mnt/data/upanel-archives"
+    db_data_dir: str = ""
     auth_keys_dir: str = "/etc/ssh/authorized_keys.d"
     nginx_conf_d: str = "/etc/upanel/nginx/conf.d"
     nginx_container: str = "upanel-nginx"
@@ -109,6 +110,7 @@ class WorkerConfig:
             worker_token=token,
             base_home=os.environ.get("UPANEL_BASE_HOME", "/mnt/data/home"),
             archive_dir=os.environ.get("UPANEL_ARCHIVE_DIR", "/mnt/data/upanel-archives"),
+            db_data_dir=os.environ.get("UPANEL_DB_DATA_DIR", ""),
             auth_keys_dir=os.environ.get(
                 "UPANEL_AUTH_KEYS_DIR", "/etc/ssh/authorized_keys.d"
             ),
@@ -164,3 +166,10 @@ def atomic_write_text(
         except OSError:
             pass
         raise
+
+
+def resolve_db_data_root(cfg: WorkerConfig) -> str:
+    if cfg.db_data_dir and cfg.db_data_dir.strip():
+        return os.path.normpath(cfg.db_data_dir.strip())
+    base_parent = os.path.dirname(cfg.base_home.rstrip("/")) or "/mnt/data"
+    return os.path.join(base_parent, "upanel-databases")

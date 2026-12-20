@@ -140,6 +140,79 @@ ALLOWED_ARCHIVE_FORMATS = frozenset({"zip", "tar.gz"})
 CHMOD_MODE_RE = re.compile(r"^0?[0-7]{3,4}$")
 MAX_TEXT_EDIT_BYTES = 2_097_152  # 2 MiB
 
+ALLOWED_DB_ENGINES = frozenset({"mysql", "mongo", "postgres"})
+DB_DEFAULT_PORTS: dict[str, int] = {"mysql": 3306, "mongo": 27017, "postgres": 5432}
+DB_DEFAULT_ADMIN_USERS: dict[str, str] = {"mysql": "root", "mongo": "root", "postgres": "postgres"}
+DB_ENGINE_PRESETS: dict[str, tuple[str, ...]] = {
+    "mysql": ("8.4", "8.0", "9"),
+    "mongo": ("8.0", "7.0", "6.0"),
+    "postgres": ("17-alpine", "18-alpine", "16-alpine", "15-alpine", "17", "18"),
+}
+DB_DEFAULT_TAGS: dict[str, str] = {"mysql": "8.4", "mongo": "8.0", "postgres": "17-alpine"}
+ALLOWED_DB_INSTANCE_OPS = frozenset({"start", "stop", "restart"})
+ALLOWED_DB_STATUSES = frozenset(
+    {"creating", "running", "starting", "stopped", "exited", "missing", "error"}
+)
+
+DB_TAG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+DB_HOSTNAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+DB_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$")
+DB_USERNAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]{0,31}$")
+DB_DATA_SUBDIR_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+DB_MYSQL_HOST_RE = re.compile(r"^[A-Za-z0-9.%*_:/-]{1,64}$")
+DB_CHARSET_RE = re.compile(r"^[A-Za-z0-9_]{1,32}$")
+
+RESERVED_SYSTEM_DBS: dict[str, frozenset[str]] = {
+    "mysql": frozenset({"mysql", "information_schema", "performance_schema", "sys"}),
+    "postgres": frozenset({"postgres", "template0", "template1"}),
+    "mongo": frozenset({"admin", "local", "config"}),
+}
+RESERVED_DB_USERS: dict[str, frozenset[str]] = {
+    "mysql": frozenset({"root", "mysql.sys", "mysql.session", "mysql.infoschema"}),
+    "postgres": frozenset({"postgres"}),
+    "mongo": frozenset({"root"}),
+}
+DB_PRIVILEGE_PROFILES = frozenset({"read", "read_write", "admin", "all"})
+ALLOWED_MYSQL_PRIVILEGES = frozenset(
+    {
+        "SELECT",
+        "INSERT",
+        "UPDATE",
+        "DELETE",
+        "CREATE",
+        "DROP",
+        "ALTER",
+        "INDEX",
+        "REFERENCES",
+        "CREATE TEMPORARY TABLES",
+        "LOCK TABLES",
+        "EXECUTE",
+        "CREATE VIEW",
+        "SHOW VIEW",
+        "CREATE ROUTINE",
+        "ALTER ROUTINE",
+        "TRIGGER",
+        "ALL PRIVILEGES",
+    }
+)
+ALLOWED_POSTGRES_PRIVILEGES = frozenset(
+    {"CONNECT", "CREATE", "TEMPORARY", "SELECT", "INSERT", "UPDATE", "DELETE", "ALL"}
+)
+ALLOWED_MONGO_ROLES = frozenset(
+    {
+        "read",
+        "readWrite",
+        "dbAdmin",
+        "userAdmin",
+        "dbOwner",
+        "readAnyDatabase",
+        "readWriteAnyDatabase",
+        "userAdminAnyDatabase",
+        "dbAdminAnyDatabase",
+        "root",
+    }
+)
+
 
 class ValidationError(ValueError):
     """Raised when an input value violates a strict format or policy rule."""
@@ -939,3 +1012,217 @@ def validate_archive_format(value: Any) -> str:
     if not isinstance(value, str) or value.strip().lower() not in ALLOWED_ARCHIVE_FORMATS:
         raise ValidationError("压缩格式仅支持 zip 或 tar.gz")
     return value.strip().lower()
+
+
+def validate_db_engine(value: Any) -> str:
+    if not isinstance(value, str):
+        raise ValidationError("Database engine must be a string")
+    cleaned = value.strip().lower()
+    if cleaned not in ALLOWED_DB_ENGINES:
+        raise ValidationError("数据库引擎仅支持 mysql、mongo 或 postgres")
+    return cleaned
+
+
+def validate_db_tag(value: Any, *, engine: str | None = None) -> str:
+    eng = validate_db_engine(engine) if engine is not None else None
+    if value is None or (isinstance(value, str) and not value.strip()):
+        if eng is not None:
+            return DB_DEFAULT_TAGS[eng]
+        raise ValidationError("数据库镜像标签不能为空")
+    if not isinstance(value, str):
+        raise ValidationError("Database tag must be a string")
+    cleaned = value.strip()
+    if ".." in cleaned or not DB_TAG_RE.fullmatch(cleaned):
+        raise ValidationError(
+            "镜像标签格式无效（仅支持字母、数字及 . _ -，不能包含 '..' 且须以字母或数字开头）"
+        )
+    return cleaned
+
+
+def build_db_image_ref(engine: str, tag: str = "") -> str:
+    eng = validate_db_engine(engine)
+    tg = validate_db_tag(tag, engine=eng)
+    return validate_docker_image_ref(f"{eng}:{tg}")
+
+
+def validate_db_hostname(value: Any) -> str:
+    if not isinstance(value, str):
+        raise ValidationError("Hostname must be a string")
+    cleaned = value.strip().lower()
+    if not cleaned or cleaned == "localhost" or not DB_HOSTNAME_RE.fullmatch(cleaned):
+        raise ValidationError(
+            "Hostname 需为 1-63 位小写字母/数字或 '-'（首尾须为字母或数字），且不能为 localhost"
+        )
+    return cleaned
+
+
+def validate_db_network(value: Any) -> str:
+    cleaned = validate_docker_identifier(value, label="Network")
+    if cleaned.lower() in {"bridge", "host", "none"}:
+        raise ValidationError(
+            "不支持默认 bridge / host / none 网络，请先新建或选择自定义 Docker 网络以支持 hostname 解析"
+        )
+    return cleaned
+
+
+def validate_db_name(
+    value: Any,
+    *,
+    engine: str | None = None,
+    allow_reserved: bool = False,
+    allow_wildcard: bool = False,
+    required: bool = True,
+) -> str:
+    eng = validate_db_engine(engine) if engine is not None else None
+    if value is None or (isinstance(value, str) and not value.strip()):
+        if required:
+            raise ValidationError("数据库名称不能为空")
+        return ""
+    if not isinstance(value, str):
+        raise ValidationError("Database name must be a string")
+    cleaned = value.strip()
+    if cleaned == "*":
+        if eng == "postgres":
+            raise ValidationError("PostgreSQL 不支持通配符 '*' 数据库目标")
+        if not allow_wildcard:
+            raise ValidationError("此处不允许使用通配符 '*'")
+        return "*"
+    if not DB_NAME_RE.fullmatch(cleaned):
+        raise ValidationError("数据库名称需为 1-63 位字母、数字、'_' 或 '-'，且以字母或数字开头")
+    if not allow_reserved and eng is not None:
+        if cleaned in RESERVED_SYSTEM_DBS[eng] or cleaned.lower() in RESERVED_SYSTEM_DBS[eng]:
+            raise ValidationError(f"不能直接操作 {eng} 系统保留数据库 '{cleaned}'")
+    return cleaned
+
+
+def validate_db_username(
+    value: Any,
+    *,
+    engine: str | None = None,
+    allow_admin: bool = False,
+) -> str:
+    eng = validate_db_engine(engine) if engine is not None else None
+    if not isinstance(value, str):
+        raise ValidationError("Database username must be a string")
+    cleaned = value.strip()
+    if not DB_USERNAME_RE.fullmatch(cleaned):
+        raise ValidationError("数据库用户名需为 1-32 位字母或 '_' 开头，仅支持字母、数字、'_' 或 '-'")
+    if not allow_admin and eng is not None:
+        low = cleaned.lower()
+        if low in RESERVED_DB_USERS[eng]:
+            raise ValidationError(f"不能操作 {eng} 系统保留用户 '{cleaned}'")
+        if eng == "postgres" and low.startswith("pg_"):
+            raise ValidationError("PostgreSQL 不允许创建或修改以 'pg_' 开头的保留角色")
+    return cleaned
+
+
+def validate_db_password(value: Any) -> str:
+    if not isinstance(value, str):
+        raise ValidationError("Database password must be a string")
+    if len(value) < 8 or len(value) > 128:
+        raise ValidationError("数据库密码长度须为 8-128 个字符")
+    if any(ch in value for ch in ("\x00", "\r", "\n")):
+        raise ValidationError("数据库密码不能包含换行符或 NUL 字节")
+    return value
+
+
+def validate_db_mysql_host(value: Any) -> str:
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return "%"
+    if not isinstance(value, str):
+        raise ValidationError("MySQL host must be a string")
+    cleaned = value.strip()
+    if (
+        ".." in cleaned
+        or "'" in cleaned
+        or '"' in cleaned
+        or "`" in cleaned
+        or not DB_MYSQL_HOST_RE.fullmatch(cleaned)
+    ):
+        raise ValidationError("MySQL 主机匹配格式无效（示例：%、127.0.0.1 或 172.%）")
+    return cleaned
+
+
+def validate_db_instance_op(value: Any) -> str:
+    if not isinstance(value, str):
+        raise ValidationError("Instance operation must be a string")
+    cleaned = value.strip()
+    if cleaned not in ALLOWED_DB_INSTANCE_OPS:
+        raise ValidationError("数据库实例操作仅支持 start、stop 或 restart")
+    return cleaned
+
+
+def validate_db_privileges(value: Any, *, engine: str) -> list[str]:
+    eng = validate_db_engine(engine)
+    if isinstance(value, str):
+        prof = value.strip().lower()
+        if prof not in DB_PRIVILEGE_PROFILES:
+            raise ValidationError("不支持的权限预设档位（可选：read、read_write、admin、all）")
+        return [prof]
+    if not isinstance(value, list) or not value:
+        raise ValidationError("privileges 须为权限预设名称或非空权限列表")
+
+    mongo_lookup = {role.lower(): role for role in ALLOWED_MONGO_ROLES}
+    result: list[str] = []
+    seen: set[str] = set()
+    for item in value:
+        if not isinstance(item, str) or not item.strip():
+            raise ValidationError("权限项须为非空字符串")
+        raw = item.strip()
+        if eng == "mysql":
+            tok = " ".join(raw.upper().split())
+            if tok not in ALLOWED_MYSQL_PRIVILEGES:
+                raise ValidationError(f"不支持的 MySQL 权限: {raw}")
+        elif eng == "postgres":
+            tok = raw.upper()
+            if tok not in ALLOWED_POSTGRES_PRIVILEGES:
+                raise ValidationError(f"不支持的 PostgreSQL 权限: {raw}")
+        else:
+            tok = mongo_lookup.get(raw.lower(), "")
+            if not tok:
+                raise ValidationError(f"不支持的 MongoDB 角色: {raw}")
+        if tok not in seen:
+            seen.add(tok)
+            result.append(tok)
+    return result
+
+
+def validate_db_data_subdir(value: Any) -> str:
+    if not isinstance(value, str):
+        raise ValidationError("Data subdir must be a string")
+    cleaned = value.strip()
+    if (
+        cleaned in (".", "..")
+        or ".." in cleaned
+        or "/" in cleaned
+        or "\\" in cleaned
+        or not DB_DATA_SUBDIR_RE.fullmatch(cleaned)
+    ):
+        raise ValidationError("数据子目录名称无效")
+    return cleaned
+
+
+def validate_db_charset(value: Any, *, default: str = "utf8mb4") -> str:
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return default
+    if not isinstance(value, str):
+        raise ValidationError("Charset must be a string")
+    cleaned = value.strip()
+    if not DB_CHARSET_RE.fullmatch(cleaned):
+        raise ValidationError("字符集名称格式无效")
+    return cleaned
+
+
+def validate_db_collation(value: Any, *, default: str = "utf8mb4_unicode_ci") -> str:
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return default
+    if not isinstance(value, str):
+        raise ValidationError("Collation must be a string")
+    cleaned = value.strip()
+    if not DB_CHARSET_RE.fullmatch(cleaned):
+        raise ValidationError("排序规则名称格式无效")
+    return cleaned
+
+
+def validate_db_restart_policy(value: Any) -> str:
+    return validate_restart_policy(value)

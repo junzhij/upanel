@@ -196,6 +196,37 @@ CREATE TABLE IF NOT EXISTS node_apps (
 );
 
 CREATE INDEX IF NOT EXISTS idx_node_apps_user ON node_apps(user_id, name);
+
+CREATE TABLE IF NOT EXISTS db_instances (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id         INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name            TEXT NOT NULL,
+    container_name  TEXT NOT NULL,
+    container_id    TEXT NOT NULL DEFAULT '',
+    engine          TEXT NOT NULL CHECK (engine IN ('mysql', 'mongo', 'postgres')),
+    tag             TEXT NOT NULL,
+    image           TEXT NOT NULL,
+    docker_network  TEXT NOT NULL,
+    hostname        TEXT NOT NULL,
+    container_port  INTEGER NOT NULL,
+    host_port       INTEGER,
+    bind_ip         TEXT NOT NULL DEFAULT '127.0.0.1',
+    data_subdir     TEXT NOT NULL,
+    data_path       TEXT NOT NULL,
+    admin_user      TEXT NOT NULL,
+    admin_password  TEXT NOT NULL,
+    initial_db      TEXT NOT NULL DEFAULT '',
+    status          TEXT NOT NULL DEFAULT 'creating',
+    created_at      TEXT NOT NULL,
+    updated_at      TEXT NOT NULL,
+    UNIQUE(user_id, docker_network, hostname),
+    UNIQUE(user_id, container_name),
+    UNIQUE(user_id, data_subdir)
+);
+
+CREATE INDEX IF NOT EXISTS idx_db_instances_user ON db_instances(user_id, id DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_db_instances_user_host_port
+    ON db_instances(user_id, host_port) WHERE host_port IS NOT NULL;
 """
 
 

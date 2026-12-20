@@ -311,6 +311,22 @@ def update_user(
                         f"{out_of_range['target_port']} outside the new range"
                     ),
                 )
+            db_out_of_range = conn.execute(
+                """
+                SELECT name, host_port FROM db_instances
+                WHERE user_id = ? AND host_port IS NOT NULL AND (host_port < ? OR host_port > ?)
+                LIMIT 1
+                """,
+                (target["id"], p_start, p_end),
+            ).fetchone()
+            if db_out_of_range:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"Existing database '{db_out_of_range['name']}' uses port "
+                        f"{db_out_of_range['host_port']} outside the new range"
+                    ),
+                )
             updates["port_start"] = p_start
             updates["port_end"] = p_end
     except ValidationError as exc:
@@ -469,6 +485,14 @@ def suspend_user(
         """,
         (now, now, target["id"]),
     )
+    conn.execute(
+        """
+        UPDATE db_instances
+        SET status = 'stopped', updated_at = ?
+        WHERE user_id = ? AND status IN ('running', 'starting')
+        """,
+        (now, target["id"]),
+    )
     conn.execute("DELETE FROM sessions WHERE user_id = ?", (target["id"],))
     conn.execute("DELETE FROM activation_tokens WHERE user_id = ?", (target["id"],))
     record_audit(
@@ -568,10 +592,28 @@ def delete_user(
     except WorkerError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
+    try:
+        worker.call(
+            "db.user.cleanup_data",
+            {"username": str(target["username"])},
+            timeout=30.0,
+        )
+    except WorkerError:
+        pass
+
     now = utc_now()
     tombstone = f"{target['username']}__deleted_{target['id']}"
+    conn.execute("DELETE FROM db_instances WHERE user_id = ?", (target["id"],))
     conn.execute("DELETE FROM ssh_keys WHERE user_id = ?", (target["id"],))
     conn.execute("DELETE FROM proxy_routes WHERE user_id = ?", (target["id"],))
+    conn.execute(
+        """
+        UPDATE db_instances
+        SET status = 'stopped', updated_at = ?
+        WHERE user_id = ? AND status IN ('running', 'starting')
+        """,
+        (now, target["id"]),
+    )
     conn.execute("DELETE FROM sessions WHERE user_id = ?", (target["id"],))
     conn.execute("DELETE FROM activation_tokens WHERE user_id = ?", (target["id"],))
     conn.execute(

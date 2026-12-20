@@ -47,6 +47,34 @@ from shared.validators import (
     validate_systemd_unit_content,
     validate_terminal_size,
     validate_username,
+    ALLOWED_DB_ENGINES,
+    ALLOWED_DB_INSTANCE_OPS,
+    ALLOWED_DB_STATUSES,
+    ALLOWED_MONGO_ROLES,
+    ALLOWED_MYSQL_PRIVILEGES,
+    ALLOWED_POSTGRES_PRIVILEGES,
+    DB_DEFAULT_ADMIN_USERS,
+    DB_DEFAULT_PORTS,
+    DB_DEFAULT_TAGS,
+    DB_ENGINE_PRESETS,
+    DB_PRIVILEGE_PROFILES,
+    RESERVED_DB_USERS,
+    RESERVED_SYSTEM_DBS,
+    build_db_image_ref,
+    validate_db_charset,
+    validate_db_collation,
+    validate_db_data_subdir,
+    validate_db_engine,
+    validate_db_hostname,
+    validate_db_instance_op,
+    validate_db_mysql_host,
+    validate_db_name,
+    validate_db_network,
+    validate_db_password,
+    validate_db_privileges,
+    validate_db_restart_policy,
+    validate_db_tag,
+    validate_db_username,
 )
 
 
@@ -366,3 +394,178 @@ def test_node_and_file_validators():
     assert validate_archive_format("tar.gz") == "tar.gz"
     with pytest.raises(ValidationError):
         validate_archive_format("rar")
+
+
+def test_db_constants_and_arm64_presets():
+    assert ALLOWED_DB_ENGINES == frozenset({"mysql", "mongo", "postgres"})
+    assert DB_DEFAULT_PORTS == {"mysql": 3306, "mongo": 27017, "postgres": 5432}
+    assert DB_DEFAULT_ADMIN_USERS == {"mysql": "root", "mongo": "root", "postgres": "postgres"}
+    assert DB_ENGINE_PRESETS["mysql"] == ("8.4", "8.0", "9")
+    assert DB_ENGINE_PRESETS["mongo"] == ("8.0", "7.0", "6.0")
+    assert DB_ENGINE_PRESETS["postgres"] == ("17-alpine", "18-alpine", "16-alpine", "15-alpine", "17", "18")
+    for eng, tag in DB_DEFAULT_TAGS.items():
+        assert eng in ALLOWED_DB_ENGINES
+        assert tag in DB_ENGINE_PRESETS[eng]
+    assert ALLOWED_DB_INSTANCE_OPS == frozenset({"start", "stop", "restart"})
+    assert {"creating", "running", "starting", "stopped", "exited", "missing", "error"} == ALLOWED_DB_STATUSES
+    assert DB_PRIVILEGE_PROFILES == frozenset({"read", "read_write", "admin", "all"})
+    assert "ALL PRIVILEGES" in ALLOWED_MYSQL_PRIVILEGES
+    assert "CONNECT" in ALLOWED_POSTGRES_PRIVILEGES
+    assert "readWriteAnyDatabase" in ALLOWED_MONGO_ROLES
+
+
+@pytest.mark.parametrize(
+    "raw,expected",
+    [("mysql", "mysql"), (" MySQL ", "mysql"), ("MONGO", "mongo"), ("Postgres", "postgres")],
+)
+def test_validate_db_engine_valid(raw, expected):
+    assert validate_db_engine(raw) == expected
+
+
+@pytest.mark.parametrize("bad", ["", "sqlite", "mariadb", "postgresql", None, 123])
+def test_validate_db_engine_invalid(bad):
+    with pytest.raises(ValidationError):
+        validate_db_engine(bad)
+
+
+def test_validate_db_tag_and_image_ref():
+    assert validate_db_tag("", engine="mysql") == DB_DEFAULT_TAGS["mysql"]
+    assert validate_db_tag(None, engine="postgres") == DB_DEFAULT_TAGS["postgres"]
+    assert validate_db_tag(" 8.4.3-debian ") == "8.4.3-debian"
+    assert validate_db_tag("18-alpine", engine="postgres") == "18-alpine"
+
+    for bad in ["", None, "-leading", "8..4", "repo/tag", "8.4:latest", "8.4@sha256", "8.4 bad", 84]:
+        with pytest.raises(ValidationError):
+            validate_db_tag(bad)
+
+    assert build_db_image_ref("mysql", "") == "mysql:8.4"
+    assert build_db_image_ref("postgres", "18-alpine") == "postgres:18-alpine"
+    assert build_db_image_ref("mongo", "7.0.14") == "mongo:7.0.14"
+    with pytest.raises(ValidationError):
+        build_db_image_ref("mysql", "bad:tag")
+
+
+@pytest.mark.parametrize(
+    "raw,expected",
+    [("db1", "db1"), (" My-App-DB_0 ".replace("_", "-"), "my-app-db-0"), ("a", "a"), ("a" * 63, "a" * 63)],
+)
+def test_validate_db_hostname_valid(raw, expected):
+    assert validate_db_hostname(raw) == expected
+
+
+@pytest.mark.parametrize(
+    "bad",
+    ["", "localhost", "LOCALHOST", "db.internal", "db_1", "-lead", "trail-", "a" * 64, "bad host", None, 1],
+)
+def test_validate_db_hostname_invalid(bad):
+    with pytest.raises(ValidationError):
+        validate_db_hostname(bad)
+
+
+def test_validate_db_network():
+    assert validate_db_network("app-net") == "app-net"
+    assert validate_db_network(" backend_net.1 ") == "backend_net.1"
+    for builtin in ["bridge", "Bridge", "host", "HOST", "none", "None"]:
+        with pytest.raises(ValidationError, match="bridge / host / none"):
+            validate_db_network(builtin)
+    for bad in ["", "-bad", "a/b", "a b", None]:
+        with pytest.raises(ValidationError):
+            validate_db_network(bad)
+
+
+def test_validate_db_name():
+    assert validate_db_name("app_db-1", engine="postgres") == "app_db-1"
+    assert validate_db_name("", required=False) == ""
+    assert validate_db_name(None, required=False) == ""
+    with pytest.raises(ValidationError):
+        validate_db_name("", required=True)
+
+    # Wildcard rules: allowed for mysql/mongo with allow_wildcard=True, always rejected for postgres
+    assert validate_db_name("*", engine="mysql", allow_wildcard=True) == "*"
+    assert validate_db_name("*", engine="mongo", allow_wildcard=True) == "*"
+    with pytest.raises(ValidationError):
+        validate_db_name("*", engine="mysql", allow_wildcard=False)
+    with pytest.raises(ValidationError, match="PostgreSQL"):
+        validate_db_name("*", engine="postgres", allow_wildcard=True)
+
+    # System DB protection
+    for eng, sys_dbs in RESERVED_SYSTEM_DBS.items():
+        for dbn in sys_dbs:
+            with pytest.raises(ValidationError):
+                validate_db_name(dbn, engine=eng, allow_reserved=False)
+            assert validate_db_name(dbn, engine=eng, allow_reserved=True) == dbn
+
+    for bad in ["-bad", "bad.name", "bad name", "a" * 64, "a;drop"]:
+        with pytest.raises(ValidationError):
+            validate_db_name(bad, engine="mysql")
+
+
+def test_validate_db_username():
+    assert validate_db_username("app_user-1", engine="mysql") == "app_user-1"
+    assert validate_db_username("_svc", engine="postgres") == "_svc"
+
+    for eng, reserved in RESERVED_DB_USERS.items():
+        for u in reserved:
+            with pytest.raises(ValidationError):
+                validate_db_username(u, engine=eng, allow_admin=False)
+        admin_u = DB_DEFAULT_ADMIN_USERS[eng]
+        assert validate_db_username(admin_u, engine=eng, allow_admin=True) == admin_u
+
+    with pytest.raises(ValidationError, match="pg_"):
+        validate_db_username("pg_monitor", engine="postgres", allow_admin=False)
+    assert validate_db_username("pg_monitor", engine="postgres", allow_admin=True) == "pg_monitor"
+
+    for bad in ["", "1digit", "bad.user", "bad user", "x" * 33, None]:
+        with pytest.raises(ValidationError):
+            validate_db_username(bad, engine="mysql")
+
+
+def test_validate_db_password_host_privileges_subdir_and_charset():
+    assert validate_db_password("Pass1234!") == "Pass1234!"
+    assert validate_db_password("p" * 128) == "p" * 128
+    for bad_pw in ["short7", "p" * 129, "bad\x00pw12", "bad\npw12", "bad\rpw12", 12345678]:
+        with pytest.raises(ValidationError):
+            validate_db_password(bad_pw)
+
+    assert validate_db_mysql_host(None) == "%"
+    assert validate_db_mysql_host("") == "%"
+    assert validate_db_mysql_host("127.0.0.1") == "127.0.0.1"
+    assert validate_db_mysql_host("172.%") == "172.%"
+    for bad_host in ["127..0.1", "a'b", 'a"b', "a`b", "bad host", 123]:
+        with pytest.raises(ValidationError):
+            validate_db_mysql_host(bad_host)
+
+    for op in ("start", "stop", "restart"):
+        assert validate_db_instance_op(op) == op
+    with pytest.raises(ValidationError):
+        validate_db_instance_op("remove")
+
+    assert validate_db_privileges("READ_WRITE", engine="mysql") == ["read_write"]
+    assert validate_db_privileges(["select", "SELECT", "insert"], engine="mysql") == ["SELECT", "INSERT"]
+    assert validate_db_privileges(["connect", "select"], engine="postgres") == ["CONNECT", "SELECT"]
+    assert validate_db_privileges(["readwrite", "dbadmin"], engine="mongo") == ["readWrite", "dbAdmin"]
+    for bad_priv in ["superuser", [], ["DROP TABLE"], ""]:
+        with pytest.raises(ValidationError):
+            validate_db_privileges(bad_priv, engine="mysql")
+    with pytest.raises(ValidationError):
+        validate_db_privileges(["UNKNOWN_ROLE"], engine="mongo")
+
+    assert validate_db_data_subdir("mysql-db1-a1b2c3") == "mysql-db1-a1b2c3"
+    for bad_sub in ["", ".", "..", "a..b", "a/b", "a\\b", "-bad", ".hidden", None]:
+        with pytest.raises(ValidationError):
+            validate_db_data_subdir(bad_sub)
+
+    assert validate_db_charset("") == "utf8mb4"
+    assert validate_db_charset("utf8") == "utf8"
+    with pytest.raises(ValidationError):
+        validate_db_charset("utf8;drop")
+
+    assert validate_db_collation(None) == "utf8mb4_unicode_ci"
+    assert validate_db_collation("utf8mb4_0900_ai_ci") == "utf8mb4_0900_ai_ci"
+    with pytest.raises(ValidationError):
+        validate_db_collation("bad collation")
+
+    assert validate_db_restart_policy("") == "unless-stopped"
+    assert validate_db_restart_policy("always") == "always"
+    with pytest.raises(ValidationError):
+        validate_db_restart_policy("forever")

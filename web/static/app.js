@@ -4,7 +4,7 @@ const state = {
   portalFqdn: "",
   sshHost: "",
   baseDomain: "",
-  section: "overview", // overview | telemetry | terminal | files | node | ssh | routes | docker | systemd | agy | admin-users | admin-domains | admin-systemd | admin-settings
+  section: "overview", // overview | telemetry | terminal | files | node | ssh | routes | docker | databases | systemd | agy | admin-users | admin-domains | admin-systemd | admin-settings
   sidebarPinned: localStorage.getItem("upanel_sidebar_pinned") !== "false",
   telemetryWindow: "15m",
   telemetryLive: true,
@@ -24,6 +24,8 @@ const state = {
   systemdIncludeTransient: false,
   dockerTab: "containers", // containers | images | networks
   dockerQuery: "",
+  databaseEngineFilter: "all", // all | mysql | mongo | postgres
+  databaseQuery: "",
   impersonate: null,
   targetProfile: null,
   activeJobPoller: null,
@@ -44,6 +46,7 @@ const ICONS = {
   ssh: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="4.5"/></svg>`,
   routes: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8"/><path d="M3.6 15h16.8"/><path d="M12 3a14.5 14.5 0 0 0 0 18"/><path d="M12 3a14.5 14.5 0 0 1 0 18"/></svg>`,
   docker: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.3 7 12 12 20.7 7"/><line x1="12" y1="22" x2="12" y2="12"/></svg>`,
+  databases: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/><path d="M4 11v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6"/></svg>`,
   systemd: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><circle cx="7" cy="7" r="1"/><circle cx="7" cy="17" r="1"/><line x1="11" y1="7" x2="17" y2="7"/><line x1="11" y1="17" x2="17" y2="17"/></svg>`,
   agy: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>`,
   "admin-users": `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>`,
@@ -133,6 +136,8 @@ function statusBadge(st) {
     cf_origin: ["badge-success", "CF 源站证书"],
     pending: ["badge-warning badge-dot", "待激活"],
     initializing: ["badge-info badge-dot", "初始化中"],
+    creating: ["badge-info badge-dot", "创建中"],
+    starting: ["badge-info badge-dot", "启动中"],
     installing: ["badge-info badge-dot", "安装中"],
     restarting: ["badge-info badge-dot", "重启中"],
     queued: ["badge-info", "排队中"],
@@ -141,6 +146,7 @@ function statusBadge(st) {
     http_only: ["badge-warning", "HTTP"],
     stopped: ["badge-warning badge-dot", "已停止"],
     exited: ["", "已退出"],
+    missing: ["badge-danger badge-dot", "容器缺失"],
     created: ["badge-info", "已创建"],
     suspended: ["badge-danger badge-dot", "已冻结"],
     dead: ["badge-danger badge-dot", "异常"],
@@ -866,6 +872,7 @@ async function renderShell() {
     ["files", "文件管理"],
     ["node", "Node 托管"],
     ["docker", "Docker 容器"],
+    ["databases", "数据库"],
     ["systemd", "用户服务"],
     ["routes", "反向代理"],
     ["ssh", "SSH 密钥"],
@@ -1156,6 +1163,9 @@ async function renderSection() {
         break;
       case "docker":
         await viewDocker(main);
+        break;
+      case "databases":
+        await viewDatabases(main);
         break;
       case "systemd":
         await viewSystemd(main, { scope: "user" });
@@ -3449,6 +3459,1712 @@ function openNetworkManageModal({ net, containers, onDone }) {
       },
     }
   );
+}
+
+/* 4B. Native Databases (MySQL / MongoDB / PostgreSQL over User Rootless Docker Networks) */
+const DB_ENGINE_META = {
+  mysql: {
+    label: "MySQL",
+    defaultPort: 3306,
+    defaultTag: "8.4",
+    adminUser: "root",
+    presets: ["8.4", "8.0", "9"],
+    customPrivileges: [
+      "SELECT",
+      "INSERT",
+      "UPDATE",
+      "DELETE",
+      "CREATE",
+      "DROP",
+      "ALTER",
+      "INDEX",
+      "REFERENCES",
+      "CREATE TEMPORARY TABLES",
+      "LOCK TABLES",
+      "EXECUTE",
+      "CREATE VIEW",
+      "SHOW VIEW",
+      "CREATE ROUTINE",
+      "ALTER ROUTINE",
+      "TRIGGER",
+      "ALL PRIVILEGES",
+    ],
+  },
+  mongo: {
+    label: "MongoDB",
+    defaultPort: 27017,
+    defaultTag: "8.0",
+    adminUser: "root",
+    presets: ["8.0", "7.0", "6.0"],
+    customPrivileges: [
+      "read",
+      "readWrite",
+      "dbAdmin",
+      "userAdmin",
+      "dbOwner",
+      "readAnyDatabase",
+      "readWriteAnyDatabase",
+      "userAdminAnyDatabase",
+      "dbAdminAnyDatabase",
+      "root",
+    ],
+  },
+  postgres: {
+    label: "PostgreSQL",
+    defaultPort: 5432,
+    defaultTag: "17-alpine",
+    adminUser: "postgres",
+    presets: ["17-alpine", "18-alpine", "16-alpine", "15-alpine", "17", "18"],
+    customPrivileges: ["CONNECT", "CREATE", "TEMPORARY", "SELECT", "INSERT", "UPDATE", "DELETE", "ALL"],
+  },
+};
+
+function dbEngineLabel(engine) {
+  return DB_ENGINE_META[engine]?.label || String(engine || "-");
+}
+
+function dbEngineBadge(engine) {
+  return `<span class="db-engine-badge ${esc(engine)}">${esc(dbEngineLabel(engine))}</span>`;
+}
+
+function dbCatalogPresets(catalog, engine) {
+  const fromCatalog =
+    catalog?.[engine]?.presets || catalog?.presets?.[engine] || catalog?.engines?.[engine]?.presets;
+  if (Array.isArray(fromCatalog) && fromCatalog.length > 0) return fromCatalog;
+  return DB_ENGINE_META[engine]?.presets || [];
+}
+
+function dbCatalogDefaultTag(catalog, engine) {
+  const fromCatalog =
+    catalog?.[engine]?.default_tag || catalog?.default_tags?.[engine] || catalog?.engines?.[engine]?.default_tag;
+  if (fromCatalog) return String(fromCatalog);
+  return DB_ENGINE_META[engine]?.defaultTag || "";
+}
+
+function dbCustomNetworks(networks) {
+  const reserved = new Set(["bridge", "host", "none"]);
+  return (networks || []).filter((n) => {
+    const name = String(n.name || "").trim().toLowerCase();
+    if (!name || reserved.has(name) || n.builtin) return false;
+    if (n.driver && n.driver !== "bridge") return false;
+    return true;
+  });
+}
+
+function openDbCreateProgressModal({ jobId, instance, onDone }) {
+  const title = `创建数据库主机 · ${instance?.name || instance?.hostname || ""}`;
+  openModal(
+    title,
+    `
+      <div class="row-between" style="margin-bottom:8px">
+        <div class="row" style="gap:8px">
+          ${dbEngineBadge(instance?.engine || "")}
+          <span class="mono small muted">#${esc(jobId.slice(0, 10))}</span>
+        </div>
+        <span id="dbp-status">${statusBadge("queued")}</span>
+      </div>
+      <div id="dbp-log" class="terminal-box" style="min-height:150px;max-height:280px">等待后台任务启动…</div>
+      <div id="dbp-conn-quick" class="hidden" style="margin-top:14px"></div>
+      <div class="row-between" style="margin-top:14px">
+        <span id="dbp-hint" class="small muted">容器创建、拉取镜像与健康探针可能需要 10–90 秒…</span>
+        <div class="row">
+          <button type="button" class="btn hidden" id="dbp-open-conn">完整连接信息</button>
+          <button type="button" class="btn btn-primary" id="dbp-ok" disabled>完成</button>
+        </div>
+      </div>
+    `,
+    {
+      size: "lg",
+      backdropClose: false,
+      onMount: () => {
+        const okBtn = document.getElementById("dbp-ok");
+        const connBtn = document.getElementById("dbp-open-conn");
+        const quickEl = document.getElementById("dbp-conn-quick");
+        const hintEl = document.getElementById("dbp-hint");
+
+        okBtn.onclick = () => {
+          closeModal();
+          if (onDone) onDone();
+        };
+
+        const renderQuickConnection = async () => {
+          if (!instance?.id) return;
+          try {
+            const conn = await api(`/api/users/${targetSlug()}/databases/${instance.id}/connection`);
+            let revealed = false;
+            quickEl.classList.remove("hidden");
+            quickEl.innerHTML = `
+              <div class="db-cred-section" style="margin-bottom:0">
+                <div class="db-cred-section-head">
+                  <strong style="font-size:13.5px">初始连接凭据已就绪</strong>
+                  <span class="badge badge-info mono">${esc(conn.internal?.network || "")} · ${esc(conn.internal?.host || "")}</span>
+                </div>
+                <div class="db-cred-row">
+                  <span class="db-cred-label">管理员账号</span>
+                  <div class="db-cred-val">${esc(conn.admin_user)}</div>
+                  <div class="db-cred-actions"><button type="button" class="btn btn-xs" id="dbp-copy-user">复制</button></div>
+                </div>
+                <div class="db-cred-row">
+                  <span class="db-cred-label">初始管理员密码</span>
+                  <div class="db-cred-val" id="dbp-pw-val">••••••••••••</div>
+                  <div class="db-cred-actions">
+                    <button type="button" class="btn btn-xs" id="dbp-toggle-pw">显示</button>
+                    <button type="button" class="btn btn-xs" id="dbp-copy-pw">复制</button>
+                  </div>
+                </div>
+                <div class="db-cred-row">
+                  <span class="db-cred-label">内网连接 URI</span>
+                  <div class="db-cred-val">${esc(conn.internal?.uri || "")}</div>
+                  <div class="db-cred-actions"><button type="button" class="btn btn-xs" id="dbp-copy-uri">复制</button></div>
+                </div>
+                ${
+                  conn.external
+                    ? `<div class="db-cred-row">
+                         <span class="db-cred-label">宿主机 URI</span>
+                         <div class="db-cred-val">${esc(conn.external.uri || "")}</div>
+                         <div class="db-cred-actions"><button type="button" class="btn btn-xs" id="dbp-copy-ext">复制</button></div>
+                       </div>`
+                    : ""
+                }
+              </div>
+            `;
+            document.getElementById("dbp-copy-user").onclick = () => copyText(conn.admin_user || "");
+            document.getElementById("dbp-copy-pw").onclick = () => copyText(conn.admin_password || "");
+            document.getElementById("dbp-copy-uri").onclick = () => copyText(conn.internal?.uri || "");
+            const extCopy = document.getElementById("dbp-copy-ext");
+            if (extCopy) extCopy.onclick = () => copyText(conn.external?.uri || "");
+            document.getElementById("dbp-toggle-pw").onclick = (ev) => {
+              revealed = !revealed;
+              document.getElementById("dbp-pw-val").textContent = revealed
+                ? conn.admin_password || ""
+                : "••••••••••••";
+              ev.currentTarget.textContent = revealed ? "隐藏" : "显示";
+            };
+            connBtn.classList.remove("hidden");
+            connBtn.onclick = () => {
+              closeModal();
+              if (onDone) onDone();
+              openDbConnectionModal(instance);
+            };
+          } catch {}
+        };
+
+        const poll = async () => {
+          try {
+            const { job } = await api(`/api/jobs/${encodeURIComponent(jobId)}`);
+            const stEl = document.getElementById("dbp-status");
+            const logEl = document.getElementById("dbp-log");
+            if (!stEl || !logEl) return;
+            stEl.innerHTML = statusBadge(job.status);
+            const combined = [job.output_log, job.error_message ? `ERROR: ${job.error_message}` : ""]
+              .filter(Boolean)
+              .join("\n\n");
+            logEl.textContent = combined || "正在拉取镜像并启动数据库实例，请稍候…";
+            logEl.scrollTop = logEl.scrollHeight;
+            if (job.status === "succeeded" || job.status === "failed") {
+              clearInterval(state.activeJobPoller);
+              state.activeJobPoller = null;
+              okBtn.disabled = false;
+              state.modalBackdropClose = true;
+              if (job.status === "succeeded") {
+                hintEl.textContent = "数据库主机已就绪，请妥善保存连接信息。";
+                toast("数据库主机创建成功");
+                await renderQuickConnection();
+              } else {
+                hintEl.textContent = "创建失败，未保留异常实例记录。";
+                toast(`创建失败：${job.error_message || "未知错误"}`, "err");
+              }
+              if (onDone) onDone();
+            }
+          } catch (err) {
+            clearInterval(state.activeJobPoller);
+            state.activeJobPoller = null;
+            okBtn.disabled = false;
+            state.modalBackdropClose = true;
+            toast(err.message, "err");
+          }
+        };
+        poll();
+        state.activeJobPoller = setInterval(poll, 1200);
+      },
+    }
+  );
+}
+
+function openDbCreateModal({ networks, catalog, portStart, portEnd, suggestedPort, onDone }) {
+  let selectedEngine = "mysql";
+  let customNets = dbCustomNetworks(networks);
+  const hasPortPool = Boolean(portStart && portEnd);
+
+  openModal(
+    "创建原生数据库主机",
+    `
+      <form id="db-create-form">
+        <div class="field">
+          <label>数据库引擎 *</label>
+          <div class="db-engine-grid" id="dbc-engines">
+            ${["mysql", "mongo", "postgres"]
+              .map((eng) => {
+                const meta = DB_ENGINE_META[eng];
+                return `
+                  <button type="button" class="db-engine-option ${eng === selectedEngine ? "active" : ""}" data-dbc-eng="${eng}">
+                    <div class="row-between">
+                      <strong>${esc(meta.label)}</strong>
+                      <span class="mono small muted">:${meta.defaultPort}</span>
+                    </div>
+                    <span class="small muted">默认管理员 ${esc(meta.adminUser)}</span>
+                  </button>
+                `;
+              })
+              .join("")}
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="field">
+            <label>版本标签 (ARM64 / aarch64) *</label>
+            <input id="dbc-tag" type="text" class="mono" required value="${esc(dbCatalogDefaultTag(catalog, selectedEngine))}" placeholder="例如 8.4 / 17-alpine" />
+            <div class="chip-list" id="dbc-tag-chips" style="margin-top:6px"></div>
+          </div>
+          <div class="field">
+            <label>重启策略</label>
+            <select id="dbc-restart">
+              <option value="unless-stopped" selected>unless-stopped（推荐）</option>
+              <option value="always">always</option>
+              <option value="on-failure">on-failure</option>
+              <option value="no">no</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="field">
+          <div class="row-between" style="margin-bottom:4px">
+            <label style="margin:0">绑定 Docker 网络 * <span class="muted small">（仅支持用户自定义 bridge 网络）</span></label>
+            <button type="button" class="btn btn-xs" id="dbc-toggle-net">+ 新建网络</button>
+          </div>
+          <select id="dbc-net" required></select>
+          <div id="dbc-net-hint" class="small muted" style="margin-top:4px"></div>
+          <div id="dbc-inline-net" class="db-inline-box hidden">
+            <div class="small" style="font-weight:600;margin-bottom:6px">快速创建自定义 Docker Bridge 网络</div>
+            <div class="row" style="gap:8px;flex-wrap:nowrap">
+              <input id="dbc-new-net-name" type="text" class="mono" placeholder="例如 app-net 或 backend-net" style="flex:1" />
+              <button type="button" class="btn btn-sm btn-primary" id="dbc-new-net-btn">创建并选中</button>
+              <button type="button" class="btn btn-sm" id="dbc-new-net-cancel">取消</button>
+            </div>
+            <div id="dbc-new-net-err" class="small" style="color:var(--danger);margin-top:4px"></div>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="field">
+            <label>网络内 Hostname * <span class="muted small">（同网络唯一）</span></label>
+            <input id="dbc-hostname" type="text" class="mono" required pattern="[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?" placeholder="例如 mysql-main / pg-core" />
+            <div class="small muted">小写字母、数字或连字符，同一网络内容器可直接通过该主机名解析连接</div>
+          </div>
+          <div class="field">
+            <label>实例显示名称（可选）</label>
+            <input id="dbc-name" type="text" placeholder="留空默认使用 Hostname" />
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="field">
+            <label>初始数据库名称（可选）</label>
+            <input id="dbc-init-db" type="text" class="mono" placeholder="例如 app_db" />
+          </div>
+          <div class="field">
+            <label>管理员密码（可选）</label>
+            <input id="dbc-pass" type="password" minlength="8" maxlength="128" autocomplete="new-password" placeholder="留空则自动生成强随机密码" />
+          </div>
+        </div>
+
+        <div class="db-inline-box" style="margin-top:0;margin-bottom:14px">
+          <div class="row-between">
+            <label class="inline-check" style="font-weight:600">
+              <input type="checkbox" id="dbc-expose" ${hasPortPool ? "" : "disabled"} />
+              映射到宿主机 <span class="mono">127.0.0.1</span> 端口（可选）
+            </label>
+            <span class="small muted mono">${hasPortPool ? `端口池 ${portStart}–${portEnd}` : "未分配用户端口池"}</span>
+          </div>
+          <div id="dbc-port-wrap" class="hidden" style="margin-top:10px">
+            <div class="grid-2" style="align-items:center">
+              <div class="field" style="margin-bottom:0">
+                <label>宿主机端口 (${esc(portStart || "")}–${esc(portEnd || "")})</label>
+                <input id="dbc-port" type="number" class="mono" min="${esc(portStart || 1024)}" max="${esc(portEnd || 65535)}" value="${esc(suggestedPort || portStart || "")}" />
+              </div>
+              <div class="small muted" style="padding-top:16px">
+                绑定 <span class="mono">127.0.0.1:&lt;port&gt;</span>，便于本地工具通过 SSH 隧道连接，不暴露公网。
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="dbc-err" class="small" style="color:var(--danger);min-height:18px;margin-bottom:8px"></div>
+        <div class="row-end">
+          <button type="button" class="btn" id="dbc-cancel">取消</button>
+          <button type="submit" class="btn btn-primary" id="dbc-submit">创建数据库主机</button>
+        </div>
+      </form>
+    `,
+    {
+      size: "lg",
+      onMount: (body) => {
+        const tagInput = document.getElementById("dbc-tag");
+        const chipsBox = document.getElementById("dbc-tag-chips");
+        const netSelect = document.getElementById("dbc-net");
+        const netHint = document.getElementById("dbc-net-hint");
+        const inlineNetBox = document.getElementById("dbc-inline-net");
+        const exposeChk = document.getElementById("dbc-expose");
+        const portWrap = document.getElementById("dbc-port-wrap");
+        const portInput = document.getElementById("dbc-port");
+        const hostnameInput = document.getElementById("dbc-hostname");
+        const errEl = document.getElementById("dbc-err");
+
+        const renderTagChips = () => {
+          const presets = dbCatalogPresets(catalog, selectedEngine);
+          const cur = tagInput.value.trim();
+          chipsBox.innerHTML = presets
+            .map(
+              (t) =>
+                `<span class="chip chip-action ${cur === t ? "active" : ""}" data-dbc-tag="${esc(t)}">${esc(t)}</span>`
+            )
+            .join("");
+          chipsBox.querySelectorAll("[data-dbc-tag]").forEach((chip) => {
+            chip.onclick = () => {
+              tagInput.value = chip.dataset.dbcTag;
+              renderTagChips();
+            };
+          });
+        };
+
+        const renderNetworkSelect = (preferName = "") => {
+          const prev = preferName || netSelect.value;
+          if (customNets.length === 0) {
+            netSelect.innerHTML = `<option value="">暂无自定义网络，请先新建网络</option>`;
+            netHint.innerHTML = `<span style="color:var(--warning)">默认 bridge / host / none 网络不支持 Docker 内置 DNS 主机名解析，请先点击右上角「+ 新建网络」。</span>`;
+            inlineNetBox.classList.remove("hidden");
+          } else {
+            netSelect.innerHTML = customNets
+              .map(
+                (n) =>
+                  `<option value="${esc(n.name)}" ${n.name === prev ? "selected" : ""}>${esc(n.name)}${n.subnet ? ` (${esc(n.subnet)})` : ""}</option>`
+              )
+              .join("");
+            if (!netSelect.value && customNets[0]) netSelect.value = customNets[0].name;
+            netHint.textContent = "同一 Docker 网络内的容器可通过所填 Hostname 直接连接此数据库。";
+          }
+        };
+
+        body.querySelectorAll("[data-dbc-eng]").forEach((btn) => {
+          btn.onclick = () => {
+            const prevDefault = dbCatalogDefaultTag(catalog, selectedEngine);
+            selectedEngine = btn.dataset.dbcEng;
+            body.querySelectorAll("[data-dbc-eng]").forEach((b) =>
+              b.classList.toggle("active", b.dataset.dbcEng === selectedEngine)
+            );
+            const curVal = tagInput.value.trim();
+            if (!curVal || curVal === prevDefault || dbCatalogPresets(catalog, "mysql").includes(curVal) || dbCatalogPresets(catalog, "mongo").includes(curVal) || dbCatalogPresets(catalog, "postgres").includes(curVal)) {
+              tagInput.value = dbCatalogDefaultTag(catalog, selectedEngine);
+            }
+            renderTagChips();
+          };
+        });
+
+        tagInput.oninput = renderTagChips;
+        hostnameInput.oninput = () => {
+          const lower = hostnameInput.value.toLowerCase();
+          if (hostnameInput.value !== lower) hostnameInput.value = lower;
+        };
+
+        exposeChk.onchange = () => {
+          portWrap.classList.toggle("hidden", !exposeChk.checked);
+        };
+
+        document.getElementById("dbc-toggle-net").onclick = () => {
+          inlineNetBox.classList.toggle("hidden");
+          if (!inlineNetBox.classList.contains("hidden")) {
+            document.getElementById("dbc-new-net-name").focus();
+          }
+        };
+        document.getElementById("dbc-new-net-cancel").onclick = () => {
+          inlineNetBox.classList.add("hidden");
+          document.getElementById("dbc-new-net-err").textContent = "";
+        };
+
+        document.getElementById("dbc-new-net-btn").onclick = async () => {
+          const nameEl = document.getElementById("dbc-new-net-name");
+          const netErr = document.getElementById("dbc-new-net-err");
+          const createNetBtn = document.getElementById("dbc-new-net-btn");
+          const netName = nameEl.value.trim();
+          netErr.textContent = "";
+          if (!netName) {
+            netErr.textContent = "请输入网络名称";
+            return;
+          }
+          createNetBtn.disabled = true;
+          createNetBtn.textContent = "创建中…";
+          try {
+            const res = await api(`/api/users/${targetSlug()}/docker/networks`, {
+              method: "POST",
+              body: { name: netName, driver: "bridge", subnet: "", gateway: "", internal: false },
+            });
+            const created = res?.network || {
+              id: res?.id || "",
+              short_id: res?.short_id || "",
+              name: res?.name || netName,
+              driver: res?.driver || "bridge",
+              subnet: res?.subnet || "",
+            };
+            customNets = [created, ...customNets.filter((n) => n.name !== created.name)];
+            renderNetworkSelect(created.name);
+            nameEl.value = "";
+            inlineNetBox.classList.add("hidden");
+            toast(`已创建 Docker 网络 ${created.name}`);
+          } catch (err) {
+            netErr.textContent = err.message;
+          } finally {
+            createNetBtn.disabled = false;
+            createNetBtn.textContent = "创建并选中";
+          }
+        };
+
+        renderTagChips();
+        renderNetworkSelect();
+        document.getElementById("dbc-cancel").onclick = closeModal;
+
+        document.getElementById("db-create-form").onsubmit = async (e) => {
+          e.preventDefault();
+          errEl.textContent = "";
+          const dockerNetwork = netSelect.value.trim();
+          const hostname = hostnameInput.value.trim().toLowerCase();
+          if (!dockerNetwork) {
+            errEl.textContent = "请先创建并选择一个自定义 Docker 网络";
+            return;
+          }
+          if (!hostname || hostname === "localhost") {
+            errEl.textContent = "请输入有效的 Hostname（不能为 localhost）";
+            return;
+          }
+          const exposeHostPort = exposeChk.checked;
+          const hostPort = exposeHostPort && portInput.value ? Number(portInput.value) : null;
+          const adminPassword = document.getElementById("dbc-pass").value;
+          if (adminPassword && adminPassword.length < 8) {
+            errEl.textContent = "管理员密码至少需要 8 位字符";
+            return;
+          }
+
+          const submitBtn = document.getElementById("dbc-submit");
+          submitBtn.disabled = true;
+          submitBtn.textContent = "提交中…";
+          try {
+            const res = await api(`/api/users/${targetSlug()}/databases`, {
+              method: "POST",
+              body: {
+                engine: selectedEngine,
+                tag: tagInput.value.trim(),
+                docker_network: dockerNetwork,
+                hostname,
+                name: document.getElementById("dbc-name").value.trim(),
+                initial_db: document.getElementById("dbc-init-db").value.trim(),
+                admin_password: adminPassword,
+                expose_host_port: exposeHostPort,
+                host_port: hostPort,
+                restart_policy: document.getElementById("dbc-restart").value,
+              },
+            });
+            closeModal();
+            openDbCreateProgressModal({
+              jobId: res.job_id,
+              instance: res.instance,
+              onDone,
+            });
+          } catch (err) {
+            errEl.textContent = err.message;
+            submitBtn.disabled = false;
+            submitBtn.textContent = "创建数据库主机";
+          }
+        };
+      },
+    }
+  );
+}
+
+function openDbConnectionModal(inst) {
+  openModal(`连接信息 · ${inst.name || inst.hostname}`, `<div class="muted">正在加载连接凭据…</div>`, {
+    size: "lg",
+    onMount: async (body) => {
+      try {
+        const res = await api(`/api/users/${targetSlug()}/databases/${inst.id}/connection`);
+        const copyValues = [];
+        const addCopyRow = (label, value, { isSecret = false } = {}) => {
+          const idx = copyValues.length;
+          copyValues.push(String(value ?? ""));
+          return `
+            <div class="db-cred-row">
+              <span class="db-cred-label">${esc(label)}</span>
+              <div class="db-cred-val" id="dbc-val-${idx}">${isSecret ? "••••••••••••" : esc(value || "-")}</div>
+              <div class="db-cred-actions">
+                ${isSecret ? `<button type="button" class="btn btn-xs" data-db-reveal="${idx}">显示</button>` : ""}
+                <button type="button" class="btn btn-xs" data-db-copy="${idx}">复制</button>
+              </div>
+            </div>
+          `;
+        };
+
+        const internal = res.internal || {};
+        const external = res.external || null;
+
+        body.innerHTML = `
+          <div class="row" style="gap:8px;margin-bottom:12px">
+            ${dbEngineBadge(res.engine)}
+            <span class="chip">${esc(res.image)}</span>
+            <span class="badge badge-info mono">网络 ${esc(internal.network || inst.docker_network)}</span>
+          </div>
+
+          <div class="db-cred-section">
+            <div class="db-cred-section-head">
+              <strong style="font-size:13.5px">管理员凭据</strong>
+              <span class="small muted">密码仅存储在面板数据库，未输出至进程命令行</span>
+            </div>
+            ${addCopyRow("管理员账号", res.admin_user)}
+            ${addCopyRow("管理员密码", res.admin_password, { isSecret: true })}
+          </div>
+
+          <div class="db-cred-section">
+            <div class="db-cred-section-head">
+              <strong style="font-size:13.5px">Docker 内网连接（同网络容器间推荐）</strong>
+              <span class="badge mono">${esc(internal.network || "-")}</span>
+            </div>
+            ${addCopyRow("主机名 (Host)", internal.host)}
+            ${addCopyRow("容器 IP / 端口", `${internal.container_ip || "-"}:${internal.port}`)}
+            ${addCopyRow("内网连接 URI", internal.uri)}
+            ${addCopyRow("Docker CLI", internal.cli)}
+          </div>
+
+          <div class="db-cred-section" style="margin-bottom:0">
+            <div class="db-cred-section-head">
+              <strong style="font-size:13.5px">宿主机端口 / SSH 隧道连接</strong>
+              ${external ? `<span class="badge badge-success mono">${esc(external.host)}:${esc(external.port)}</span>` : `<span class="badge">未映射宿主机端口</span>`}
+            </div>
+            ${
+              external
+                ? `
+                  ${addCopyRow("监听地址", `${external.host}:${external.port}`)}
+                  ${addCopyRow("本地连接 URI", external.uri)}
+                  ${addCopyRow("本地 CLI", external.cli)}
+                  ${addCopyRow("SSH 隧道命令", external.ssh_tunnel)}
+                `
+                : `<div class="small muted">该实例仅绑定在 Docker 网络 <span class="mono">${esc(internal.network || inst.docker_network)}</span> 内部通信，未向宿主机 127.0.0.1 映射端口。</div>`
+            }
+          </div>
+
+          <div class="row-end" style="margin-top:14px">
+            <button type="button" class="btn btn-primary" id="db-conn-close">关闭</button>
+          </div>
+        `;
+
+        body.querySelectorAll("[data-db-copy]").forEach((btn) => {
+          btn.onclick = () => copyText(copyValues[Number(btn.dataset.dbCopy)] || "");
+        });
+        body.querySelectorAll("[data-db-reveal]").forEach((btn) => {
+          let shown = false;
+          btn.onclick = () => {
+            shown = !shown;
+            const idx = Number(btn.dataset.dbReveal);
+            const valEl = document.getElementById(`dbc-val-${idx}`);
+            if (valEl) valEl.textContent = shown ? copyValues[idx] || "" : "••••••••••••";
+            btn.textContent = shown ? "隐藏" : "显示";
+          };
+        });
+        document.getElementById("db-conn-close").onclick = closeModal;
+      } catch (err) {
+        body.innerHTML = `<p style="color:var(--danger);margin:0">${esc(err.message)}</p>`;
+      }
+    },
+  });
+}
+
+function openDbLogsModal(inst) {
+  openModal(
+    `数据库日志 · ${inst.name || inst.hostname}`,
+    `
+      <div class="row-between" style="margin-bottom:10px">
+        <div class="row">
+          ${dbEngineBadge(inst.engine)}
+          <span class="mono small muted">${esc(inst.container_name)}</span>
+          <select id="dbl-tail" style="width:96px;padding:4px 8px">
+            <option value="100">100 行</option>
+            <option value="200" selected>200 行</option>
+            <option value="500">500 行</option>
+            <option value="1000">1000 行</option>
+          </select>
+        </div>
+        <div class="row">
+          <button class="btn btn-sm" id="dbl-refresh">刷新</button>
+          <button class="btn btn-sm" id="dbl-copy">复制日志</button>
+        </div>
+      </div>
+      <div id="dbl-box" class="terminal-box" style="min-height:260px;max-height:520px">加载中…</div>
+    `,
+    {
+      size: "lg",
+      onMount: () => {
+        let latest = "";
+        const load = async () => {
+          const tail = document.getElementById("dbl-tail").value;
+          const box = document.getElementById("dbl-box");
+          try {
+            const res = await api(
+              `/api/users/${targetSlug()}/databases/${inst.id}/logs?tail=${encodeURIComponent(tail)}`
+            );
+            latest = res.logs || "";
+            box.textContent = latest || "（暂无日志输出）";
+            box.scrollTop = box.scrollHeight;
+          } catch (err) {
+            box.textContent = `加载失败：${err.message}`;
+          }
+        };
+        document.getElementById("dbl-tail").onchange = load;
+        document.getElementById("dbl-refresh").onclick = load;
+        document.getElementById("dbl-copy").onclick = () => copyText(latest);
+        load();
+      },
+    }
+  );
+}
+
+function openDbDeleteModal(inst, onDone) {
+  openModal(
+    `删除数据库主机 · ${inst.name || inst.hostname}`,
+    `
+      <p style="margin:0 0 12px;color:var(--text-secondary)">
+        确认移除数据库实例 <strong class="mono">${esc(inst.name || inst.hostname)}</strong>（网络 <span class="mono">${esc(inst.docker_network)}</span>，主机名 <span class="mono">${esc(inst.hostname)}</span>）？容器将被强制停止并删除。
+      </p>
+      <div class="db-subcard">
+        <div class="small muted">宿主机持久化数据目录</div>
+        <div class="mono small" style="margin-top:3px;word-break:break-all">${esc(inst.data_path || inst.data_subdir)}</div>
+      </div>
+      <div class="field">
+        <label class="inline-check">
+          <input type="checkbox" id="dbd-del-data" />
+          同时永久删除宿主机持久化数据目录（默认保留以便后续恢复）
+        </label>
+      </div>
+      <div id="dbd-warn" class="db-warn-box hidden">
+        <strong>高危操作警告：</strong>勾选后将不可逆地清空 <span class="mono">${esc(inst.data_path || inst.data_subdir)}</span> 下的所有表数据与日志！
+      </div>
+      <div id="dbd-err" class="small" style="color:var(--danger);min-height:18px;margin-bottom:8px"></div>
+      <div class="row-end">
+        <button type="button" class="btn" id="dbd-cancel">取消</button>
+        <button type="button" class="btn btn-danger" id="dbd-confirm">确认删除</button>
+      </div>
+    `,
+    {
+      size: "sm",
+      onMount: () => {
+        const chk = document.getElementById("dbd-del-data");
+        const warn = document.getElementById("dbd-warn");
+        const errEl = document.getElementById("dbd-err");
+        chk.onchange = () => warn.classList.toggle("hidden", !chk.checked);
+        document.getElementById("dbd-cancel").onclick = closeModal;
+        document.getElementById("dbd-confirm").onclick = async () => {
+          const btn = document.getElementById("dbd-confirm");
+          errEl.textContent = "";
+          btn.disabled = true;
+          btn.textContent = "删除中…";
+          try {
+            const delData = chk.checked;
+            await api(
+              `/api/users/${targetSlug()}/databases/${inst.id}?delete_data=${delData ? "true" : "false"}`,
+              { method: "DELETE" }
+            );
+            closeModal();
+            toast(delData ? "数据库主机及数据目录已删除" : "数据库主机已删除（持久化数据目录已保留）");
+            if (onDone) await onDone();
+          } catch (err) {
+            errEl.textContent = err.message;
+            btn.disabled = false;
+            btn.textContent = "确认删除";
+          }
+        };
+      },
+    }
+  );
+}
+
+function openDbManageModal(inst, onDone) {
+  let activeTab = "dbs"; // dbs | users
+  let dbsList = [];
+  let usersList = [];
+  let showCreateUser = false;
+  let grantTarget = null; // { user, host, auth_db }
+  let resetTarget = null; // { user, host, auth_db }
+  let pendingConfirm = null; // { message, onConfirm }
+  const engine = inst.engine;
+  const meta = DB_ENGINE_META[engine] || DB_ENGINE_META.mysql;
+
+  openModal(
+    `库内管理 · ${inst.name || inst.hostname}`,
+    `
+      <div class="row-between" style="margin-bottom:10px">
+        <div class="row" style="gap:8px">
+          ${dbEngineBadge(engine)}
+          <span class="chip">${esc(inst.tag)}</span>
+          <span class="badge badge-info mono">${esc(inst.docker_network)} / ${esc(inst.hostname)}</span>
+        </div>
+        <button type="button" class="btn btn-sm" id="dbm-refresh">刷新</button>
+      </div>
+      <div class="tabs">
+        <button type="button" class="tab-btn active" data-dbm-tab="dbs">数据库 / Schema</button>
+        <button type="button" class="tab-btn" data-dbm-tab="users">用户与权限</button>
+      </div>
+      <div id="dbm-confirm-slot"></div>
+      <div id="dbm-pane">加载中…</div>
+    `,
+    {
+      size: "lg",
+      onMount: (body) => {
+        const paneEl = document.getElementById("dbm-pane");
+        const confirmSlot = document.getElementById("dbm-confirm-slot");
+
+        const renderInlineConfirm = () => {
+          if (!pendingConfirm) {
+            confirmSlot.innerHTML = "";
+            return;
+          }
+          confirmSlot.innerHTML = `
+            <div class="db-warn-box row-between">
+              <span>${esc(pendingConfirm.message)}</span>
+              <div class="row" style="gap:6px">
+                <button type="button" class="btn btn-xs" id="dbm-cfm-no">取消</button>
+                <button type="button" class="btn btn-xs btn-danger" id="dbm-cfm-yes">确认执行</button>
+              </div>
+            </div>
+          `;
+          document.getElementById("dbm-cfm-no").onclick = () => {
+            pendingConfirm = null;
+            renderInlineConfirm();
+          };
+          document.getElementById("dbm-cfm-yes").onclick = async () => {
+            const fn = pendingConfirm.onConfirm;
+            const yesBtn = document.getElementById("dbm-cfm-yes");
+            yesBtn.disabled = true;
+            try {
+              await fn();
+              pendingConfirm = null;
+              renderInlineConfirm();
+            } catch (err) {
+              toast(err.message, "err");
+              yesBtn.disabled = false;
+            }
+          };
+        };
+
+        const syncTabButtons = () => {
+          body.querySelectorAll("[data-dbm-tab]").forEach((t) => {
+            t.classList.toggle("active", t.dataset.dbmTab === activeTab);
+          });
+        };
+
+        const buildPrivilegesControl = (prefix) => {
+          const customTokens = meta.customPrivileges || [];
+          return `
+            <div class="field">
+              <div class="row-between" style="margin-bottom:4px">
+                <label style="margin:0">权限配置</label>
+                <select id="${prefix}-pmode" style="width:auto;padding:4px 8px">
+                  <option value="profile" selected>快捷权限组 (推荐)</option>
+                  <option value="custom">自定义细粒度权限</option>
+                </select>
+              </div>
+              <div id="${prefix}-prof-wrap">
+                <select id="${prefix}-prof">
+                  <option value="read">只读 (read)</option>
+                  <option value="read_write" selected>读写 (read_write)</option>
+                  <option value="admin">库管理员 (admin)</option>
+                </select>
+              </div>
+              <div id="${prefix}-cust-wrap" class="db-inline-box hidden">
+                <div class="db-priv-grid">
+                  ${customTokens
+                    .map(
+                      (tok) =>
+                        `<label class="inline-check small" style="background:var(--surface);border:1px solid var(--border);padding:3px 8px;border-radius:7px">
+                           <input type="checkbox" class="${prefix}-tok" value="${esc(tok)}" />
+                           <span class="mono">${esc(tok)}</span>
+                         </label>`
+                    )
+                    .join("")}
+                </div>
+              </div>
+            </div>
+          `;
+        };
+
+        const bindPrivilegesControl = (prefix) => {
+          const modeSel = document.getElementById(`${prefix}-pmode`);
+          const profWrap = document.getElementById(`${prefix}-prof-wrap`);
+          const custWrap = document.getElementById(`${prefix}-cust-wrap`);
+          if (modeSel) {
+            modeSel.onchange = () => {
+              const isCust = modeSel.value === "custom";
+              profWrap.classList.toggle("hidden", isCust);
+              custWrap.classList.toggle("hidden", !isCust);
+            };
+          }
+          return () => {
+            if (modeSel && modeSel.value === "custom") {
+              return Array.from(paneEl.querySelectorAll(`.${prefix}-tok:checked`)).map((el) => el.value);
+            }
+            return document.getElementById(`${prefix}-prof`)?.value || "read_write";
+          };
+        };
+
+        const loadAndRenderDbs = async () => {
+          paneEl.innerHTML = `<div class="muted small">正在读取数据库列表…</div>`;
+          try {
+            const res = await api(`/api/users/${targetSlug()}/databases/${inst.id}/dbs`);
+            dbsList = res.databases || [];
+            renderDbsPane();
+          } catch (err) {
+            paneEl.innerHTML = `<div style="color:var(--danger)">${esc(err.message)}</div>`;
+          }
+        };
+
+        const renderDbsPane = () => {
+          paneEl.innerHTML = `
+            <form id="dbm-create-db-form" class="db-subcard">
+              <div class="small" style="font-weight:700;margin-bottom:8px">新建数据库 / Schema</div>
+              <div class="row" style="align-items:flex-end">
+                <div class="field" style="flex:1;min-width:170px;margin-bottom:0">
+                  <label>数据库名称 *</label>
+                  <input id="dbm-db-name" type="text" class="mono" required placeholder="例如 app_prod" />
+                </div>
+                ${
+                  engine === "mysql"
+                    ? `
+                      <div class="field" style="width:140px;margin-bottom:0">
+                        <label>字符集</label>
+                        <input id="dbm-db-charset" type="text" class="mono" value="utf8mb4" />
+                      </div>
+                      <div class="field" style="width:185px;margin-bottom:0">
+                        <label>排序规则</label>
+                        <input id="dbm-db-collation" type="text" class="mono" value="utf8mb4_unicode_ci" />
+                      </div>
+                    `
+                    : ""
+                }
+                <button type="submit" class="btn btn-primary" id="dbm-db-create-btn">创建数据库</button>
+              </div>
+              <div id="dbm-db-err" class="small" style="color:var(--danger);margin-top:6px"></div>
+            </form>
+
+            ${
+              dbsList.length === 0
+                ? `<div class="empty-state"><div class="small">暂无数据库</div></div>`
+                : `<div class="table-wrap">
+                     <table>
+                       <thead>
+                         <tr>
+                           <th>数据库名</th>
+                           <th>${engine === "mysql" ? "字符集 / 排序规则" : engine === "postgres" ? "所有者 / 编码" : "大小"}</th>
+                           ${engine === "postgres" ? "<th>体积</th>" : ""}
+                           <th>类型</th>
+                           <th style="text-align:right">操作</th>
+                         </tr>
+                       </thead>
+                       <tbody>
+                         ${dbsList
+                           .map((d, idx) => {
+                             const col2 =
+                               engine === "mysql"
+                                 ? `${esc(d.charset || "-")} / ${esc(d.collation || "-")}`
+                                 : engine === "postgres"
+                                   ? `${esc(d.owner || "-")} (${esc(d.charset || "UTF8")})`
+                                   : d.size_bytes != null
+                                     ? esc(fmtBytes(d.size_bytes))
+                                     : "-";
+                             return `
+                               <tr>
+                                 <td class="mono" style="font-weight:700">${esc(d.name)}</td>
+                                 <td class="mono small muted">${col2}</td>
+                                 ${engine === "postgres" ? `<td class="mono small tabular">${d.size_bytes != null ? esc(fmtBytes(d.size_bytes)) : "-"}</td>` : ""}
+                                 <td>${d.system ? `<span class="badge badge-warning">系统内置</span>` : `<span class="badge badge-success">用户库</span>`}</td>
+                                 <td style="text-align:right">
+                                   <button type="button" class="btn btn-xs btn-danger-outline" data-db-drop="${idx}" ${d.system ? 'disabled title="系统内置库受保护，不可删除"' : ""}>删除</button>
+                                 </td>
+                               </tr>
+                             `;
+                           })
+                           .join("")}
+                       </tbody>
+                     </table>
+                   </div>`
+            }
+          `;
+
+          document.getElementById("dbm-create-db-form").onsubmit = async (e) => {
+            e.preventDefault();
+            const errEl = document.getElementById("dbm-db-err");
+            const btn = document.getElementById("dbm-db-create-btn");
+            errEl.textContent = "";
+            btn.disabled = true;
+            try {
+              await api(`/api/users/${targetSlug()}/databases/${inst.id}/dbs`, {
+                method: "POST",
+                body: {
+                  database: document.getElementById("dbm-db-name").value.trim(),
+                  charset: document.getElementById("dbm-db-charset")?.value.trim() || "utf8mb4",
+                  collation: document.getElementById("dbm-db-collation")?.value.trim() || "utf8mb4_unicode_ci",
+                },
+              });
+              toast("数据库已创建");
+              await loadAndRenderDbs();
+            } catch (err) {
+              errEl.textContent = err.message;
+              btn.disabled = false;
+            }
+          };
+
+          paneEl.querySelectorAll("[data-db-drop]").forEach((btn) => {
+            btn.onclick = () => {
+              const d = dbsList[Number(btn.dataset.dbDrop)];
+              if (!d || d.system) return;
+              pendingConfirm = {
+                message: `确认永久删除数据库 "${d.name}"？该库内所有集合/表数据将被清空。`,
+                onConfirm: async () => {
+                  await api(
+                    `/api/users/${targetSlug()}/databases/${inst.id}/dbs/${encodeURIComponent(d.name)}`,
+                    { method: "DELETE" }
+                  );
+                  toast(`已删除数据库 ${d.name}`);
+                  await loadAndRenderDbs();
+                },
+              };
+              renderInlineConfirm();
+            };
+          });
+        };
+
+        const loadAndRenderUsers = async () => {
+          paneEl.innerHTML = `<div class="muted small">正在读取用户与权限列表…</div>`;
+          try {
+            const [uRes, dRes] = await Promise.all([
+              api(`/api/users/${targetSlug()}/databases/${inst.id}/users`),
+              dbsList.length > 0
+                ? Promise.resolve({ databases: dbsList })
+                : api(`/api/users/${targetSlug()}/databases/${inst.id}/dbs`).catch(() => ({ databases: [] })),
+            ]);
+            usersList = uRes.users || [];
+            if (dRes.databases) dbsList = dRes.databases;
+            renderUsersPane();
+          } catch (err) {
+            paneEl.innerHTML = `<div style="color:var(--danger)">${esc(err.message)}</div>`;
+          }
+        };
+
+        const formatUserGrants = (u) => {
+          if (engine === "mongo") {
+            const roles = u.roles || [];
+            if (roles.length === 0) return `<span class="small muted">无显式角色</span>`;
+            return `<div class="db-grant-list">${roles
+              .map((r) => {
+                const text = typeof r === "string" ? r : `${r.db ? `${r.db}: ` : ""}${r.role || ""}`;
+                return `<span class="db-grant-pill">${esc(text)}</span>`;
+              })
+              .join("")}</div>`;
+          }
+          const grants = u.grants || [];
+          const flags = [];
+          if (engine === "postgres") {
+            if (u.superuser) flags.push(`<span class="badge badge-info">SUPERUSER</span>`);
+            if (u.createdb) flags.push(`<span class="badge">CREATEDB</span>`);
+            if (u.createrole) flags.push(`<span class="badge">CREATEROLE</span>`);
+          }
+          const grantHtml = grants.length
+            ? grants
+                .map((g) => {
+                  const privText = Array.isArray(g.privileges) ? g.privileges.join(", ") : String(g.privileges || "");
+                  return `<span class="db-grant-pill">${esc(g.database)}: ${esc(privText)}</span>`;
+                })
+                .join("")
+            : `<span class="small muted">无库级授权</span>`;
+          return `<div class="db-grant-list">${flags.join("")}${grantHtml}</div>`;
+        };
+
+        const renderUsersPane = () => {
+          const dbSuggestions = dbsList.filter((d) => !d.system).map((d) => d.name);
+          const dbHint = engine === "postgres" ? "留空仅创建角色，填写库名则授权（Postgres 不支持 * 通配符）" : "留空仅建用户；支持具体库名或 * 全局";
+
+          paneEl.innerHTML = `
+            <div class="row-between" style="margin-bottom:12px">
+              <div class="small muted">管理库内普通用户、数据库权限及管理员密码同步</div>
+              <div class="row" style="gap:6px">
+                <button type="button" class="btn btn-sm" id="dbm-reset-admin-btn">重置管理员密码 (${esc(inst.admin_user)})</button>
+                <button type="button" class="btn btn-sm btn-primary" id="dbm-toggle-create-user">${showCreateUser ? "收起建用户表单" : "+ 新建用户"}</button>
+              </div>
+            </div>
+
+            ${
+              showCreateUser
+                ? `
+                  <form id="dbm-cu-form" class="db-subcard">
+                    <div class="small" style="font-weight:700;margin-bottom:8px">新建数据库用户</div>
+                    <div class="grid-2">
+                      <div class="field">
+                        <label>用户名 *</label>
+                        <input id="dbm-cu-user" type="text" class="mono" required placeholder="例如 app_user" />
+                      </div>
+                      <div class="field">
+                        <label>密码 * <span class="muted small">(至少 8 位)</span></label>
+                        <input id="dbm-cu-pass" type="password" minlength="8" maxlength="128" required autocomplete="new-password" />
+                      </div>
+                    </div>
+                    <div class="grid-2">
+                      ${
+                        engine === "mysql"
+                          ? `<div class="field"><label>允许来源主机 (Host)</label><input id="dbm-cu-host" type="text" class="mono" value="%" placeholder="%" /></div>`
+                          : engine === "mongo"
+                            ? `<div class="field"><label>认证数据库 (auth_db)</label><input id="dbm-cu-authdb" type="text" class="mono" value="admin" placeholder="admin 或业务库名" /></div>`
+                            : `<div class="field"><label>登录权限</label><div class="small muted" style="padding-top:8px">自动授予 LOGIN 角色属性</div></div>`
+                      }
+                      <div class="field">
+                        <label>初始授权数据库（可选）</label>
+                        <input id="dbm-cu-db" type="text" class="mono" list="dbm-db-suggestions" placeholder="${engine === "postgres" ? "例如 app_db" : "例如 app_db 或 *"}" />
+                        <datalist id="dbm-db-suggestions">
+                          ${dbSuggestions.map((n) => `<option value="${esc(n)}"></option>`).join("")}
+                          ${engine !== "postgres" ? `<option value="*"></option>` : ""}
+                        </datalist>
+                        <div class="small muted">${esc(dbHint)}</div>
+                      </div>
+                    </div>
+                    ${buildPrivilegesControl("dbm-cu")}
+                    <div id="dbm-cu-err" class="small" style="color:var(--danger);margin-bottom:6px"></div>
+                    <div class="row-end">
+                      <button type="button" class="btn btn-sm" id="dbm-cu-cancel">取消</button>
+                      <button type="submit" class="btn btn-sm btn-primary" id="dbm-cu-submit">创建用户</button>
+                    </div>
+                  </form>
+                `
+                : ""
+            }
+
+            ${
+              grantTarget
+                ? `
+                  <form id="dbm-gr-form" class="db-subcard">
+                    <div class="row-between" style="margin-bottom:8px">
+                      <strong class="small">权限变更 · <span class="mono">${esc(grantTarget.user)}${engine === "mysql" ? `@${esc(grantTarget.host || "%")}` : engine === "mongo" ? ` (${esc(grantTarget.auth_db || "admin")})` : ""}</span></strong>
+                      <button type="button" class="btn btn-xs" id="dbm-gr-close">关闭</button>
+                    </div>
+                    <div class="grid-2">
+                      <div class="field">
+                        <label>操作类型</label>
+                        <select id="dbm-gr-op">
+                          <option value="grant" selected>授予权限 (Grant)</option>
+                          <option value="revoke">回收权限 (Revoke)</option>
+                        </select>
+                      </div>
+                      <div class="field">
+                        <label>目标数据库 *</label>
+                        <input id="dbm-gr-db" type="text" class="mono" list="dbm-db-suggestions" required placeholder="${engine === "postgres" ? "例如 app_db" : "例如 app_db 或 *"}" />
+                      </div>
+                    </div>
+                    ${buildPrivilegesControl("dbm-gr")}
+                    <div id="dbm-gr-err" class="small" style="color:var(--danger);margin-bottom:6px"></div>
+                    <div class="row-end">
+                      <button type="submit" class="btn btn-sm btn-primary" id="dbm-gr-submit">应用权限</button>
+                    </div>
+                  </form>
+                `
+                : ""
+            }
+
+            ${
+              resetTarget
+                ? `
+                  <form id="dbm-rp-form" class="db-subcard">
+                    <div class="row-between" style="margin-bottom:8px">
+                      <strong class="small">重置密码 · <span class="mono">${esc(resetTarget.user)}${engine === "mysql" ? `@${esc(resetTarget.host || "%")}` : engine === "mongo" ? ` (${esc(resetTarget.auth_db || "admin")})` : ""}</span></strong>
+                      <button type="button" class="btn btn-xs" id="dbm-rp-close">关闭</button>
+                    </div>
+                    <div class="row" style="align-items:flex-end">
+                      <div class="field" style="flex:1;margin-bottom:0">
+                        <label>新密码 * <span class="muted small">(至少 8 位)</span></label>
+                        <input id="dbm-rp-pass" type="password" minlength="8" maxlength="128" required autocomplete="new-password" />
+                      </div>
+                      <button type="submit" class="btn btn-sm btn-primary" id="dbm-rp-submit">确认重置</button>
+                    </div>
+                    <div class="small muted" style="margin-top:6px">若重置主管理员账号密码，面板保存的连接凭据将自动同步更新。</div>
+                    <div id="dbm-rp-err" class="small" style="color:var(--danger);margin-top:4px"></div>
+                  </form>
+                `
+                : ""
+            }
+
+            ${
+              usersList.length === 0
+                ? `<div class="empty-state"><div class="small">暂无数据库用户</div></div>`
+                : `<div class="table-wrap">
+                     <table>
+                       <thead>
+                         <tr>
+                           <th>用户${engine === "mysql" ? " / Host" : engine === "mongo" ? " / Auth DB" : ""}</th>
+                           <th>权限 / 角色</th>
+                           <th>类型</th>
+                           <th style="text-align:right">操作</th>
+                         </tr>
+                       </thead>
+                       <tbody>
+                         ${usersList
+                           .map(
+                             (u, idx) => `
+                             <tr>
+                               <td>
+                                 <div class="mono" style="font-weight:700">${esc(u.user)}</div>
+                                 ${
+                                   engine === "mysql"
+                                     ? `<div class="mono small muted">@${esc(u.host || "%")}</div>`
+                                     : engine === "mongo"
+                                       ? `<div class="mono small muted">auth_db: ${esc(u.auth_db || "admin")}</div>`
+                                       : ""
+                                 }
+                               </td>
+                               <td>${formatUserGrants(u)}</td>
+                               <td>${u.system ? `<span class="badge badge-warning">系统</span>` : `<span class="badge badge-info">用户</span>`}</td>
+                               <td style="text-align:right;white-space:nowrap">
+                                 <div class="row-end" style="gap:5px">
+                                   ${!u.system ? `<button type="button" class="btn btn-xs" data-u-grant="${idx}">授权/回收</button>` : ""}
+                                   <button type="button" class="btn btn-xs" data-u-reset="${idx}">改密</button>
+                                   <button type="button" class="btn btn-xs btn-danger-outline" data-u-del="${idx}" ${u.system ? 'disabled title="系统内置用户受保护"' : ""}>删除</button>
+                                 </div>
+                               </td>
+                             </tr>`
+                           )
+                           .join("")}
+                       </tbody>
+                     </table>
+                   </div>`
+            }
+          `;
+
+          document.getElementById("dbm-toggle-create-user").onclick = () => {
+            showCreateUser = !showCreateUser;
+            renderUsersPane();
+          };
+
+          document.getElementById("dbm-reset-admin-btn").onclick = () => {
+            resetTarget = {
+              user: inst.admin_user,
+              host: "%",
+              auth_db: "admin",
+            };
+            renderUsersPane();
+          };
+
+          if (showCreateUser) {
+            const getCuPrivs = bindPrivilegesControl("dbm-cu");
+            document.getElementById("dbm-cu-cancel").onclick = () => {
+              showCreateUser = false;
+              renderUsersPane();
+            };
+            document.getElementById("dbm-cu-form").onsubmit = async (e) => {
+              e.preventDefault();
+              const errEl = document.getElementById("dbm-cu-err");
+              const btn = document.getElementById("dbm-cu-submit");
+              const privs = getCuPrivs();
+              if (Array.isArray(privs) && privs.length === 0) {
+                errEl.textContent = "请至少选择一项自定义权限";
+                return;
+              }
+              errEl.textContent = "";
+              btn.disabled = true;
+              try {
+                await api(`/api/users/${targetSlug()}/databases/${inst.id}/users`, {
+                  method: "POST",
+                  body: {
+                    db_user: document.getElementById("dbm-cu-user").value.trim(),
+                    db_password: document.getElementById("dbm-cu-pass").value,
+                    host: document.getElementById("dbm-cu-host")?.value.trim() || "%",
+                    auth_db: document.getElementById("dbm-cu-authdb")?.value.trim() || "admin",
+                    database: document.getElementById("dbm-cu-db").value.trim(),
+                    privileges: privs,
+                  },
+                });
+                toast("数据库用户已创建");
+                showCreateUser = false;
+                await loadAndRenderUsers();
+              } catch (err) {
+                errEl.textContent = err.message;
+                btn.disabled = false;
+              }
+            };
+          }
+
+          if (grantTarget) {
+            const getGrPrivs = bindPrivilegesControl("dbm-gr");
+            document.getElementById("dbm-gr-close").onclick = () => {
+              grantTarget = null;
+              renderUsersPane();
+            };
+            document.getElementById("dbm-gr-form").onsubmit = async (e) => {
+              e.preventDefault();
+              const errEl = document.getElementById("dbm-gr-err");
+              const btn = document.getElementById("dbm-gr-submit");
+              const privs = getGrPrivs();
+              if (Array.isArray(privs) && privs.length === 0) {
+                errEl.textContent = "请至少选择一项自定义权限";
+                return;
+              }
+              errEl.textContent = "";
+              btn.disabled = true;
+              try {
+                await api(`/api/users/${targetSlug()}/databases/${inst.id}/users/grants`, {
+                  method: "POST",
+                  body: {
+                    db_user: grantTarget.user,
+                    host: grantTarget.host || "%",
+                    auth_db: grantTarget.auth_db || "admin",
+                    database: document.getElementById("dbm-gr-db").value.trim(),
+                    privileges: privs,
+                    op: document.getElementById("dbm-gr-op").value,
+                  },
+                });
+                toast("权限已更新");
+                grantTarget = null;
+                await loadAndRenderUsers();
+              } catch (err) {
+                errEl.textContent = err.message;
+                btn.disabled = false;
+              }
+            };
+          }
+
+          if (resetTarget) {
+            document.getElementById("dbm-rp-close").onclick = () => {
+              resetTarget = null;
+              renderUsersPane();
+            };
+            document.getElementById("dbm-rp-form").onsubmit = async (e) => {
+              e.preventDefault();
+              const errEl = document.getElementById("dbm-rp-err");
+              const btn = document.getElementById("dbm-rp-submit");
+              errEl.textContent = "";
+              btn.disabled = true;
+              try {
+                const res = await api(`/api/users/${targetSlug()}/databases/${inst.id}/users/reset-password`, {
+                  method: "POST",
+                  body: {
+                    db_user: resetTarget.user,
+                    host: resetTarget.host || "%",
+                    auth_db: resetTarget.auth_db || "admin",
+                    new_password: document.getElementById("dbm-rp-pass").value,
+                  },
+                });
+                toast(res.synced_admin ? "管理员密码已重置并同步至面板连接信息" : "用户密码已重置");
+                resetTarget = null;
+                await loadAndRenderUsers();
+              } catch (err) {
+                errEl.textContent = err.message;
+                btn.disabled = false;
+              }
+            };
+          }
+
+          paneEl.querySelectorAll("[data-u-grant]").forEach((btn) => {
+            btn.onclick = () => {
+              const u = usersList[Number(btn.dataset.uGrant)];
+              if (!u) return;
+              grantTarget = { user: u.user, host: u.host || "%", auth_db: u.auth_db || "admin" };
+              resetTarget = null;
+              renderUsersPane();
+            };
+          });
+
+          paneEl.querySelectorAll("[data-u-reset]").forEach((btn) => {
+            btn.onclick = () => {
+              const u = usersList[Number(btn.dataset.uReset)];
+              if (!u) return;
+              resetTarget = { user: u.user, host: u.host || "%", auth_db: u.auth_db || "admin" };
+              grantTarget = null;
+              renderUsersPane();
+            };
+          });
+
+          paneEl.querySelectorAll("[data-u-del]").forEach((btn) => {
+            btn.onclick = () => {
+              const u = usersList[Number(btn.dataset.uDel)];
+              if (!u || u.system) return;
+              pendingConfirm = {
+                message: `确认删除数据库用户 "${u.user}"？删除后使用该账号的应用将无法认证。`,
+                onConfirm: async () => {
+                  const qs = new URLSearchParams({
+                    host: u.host || "%",
+                    auth_db: u.auth_db || "admin",
+                  });
+                  await api(
+                    `/api/users/${targetSlug()}/databases/${inst.id}/users/${encodeURIComponent(u.user)}?${qs.toString()}`,
+                    { method: "DELETE" }
+                  );
+                  toast(`已删除用户 ${u.user}`);
+                  await loadAndRenderUsers();
+                },
+              };
+              renderInlineConfirm();
+            };
+          });
+        };
+
+        const loadCurrentTab = () => {
+          pendingConfirm = null;
+          renderInlineConfirm();
+          syncTabButtons();
+          if (activeTab === "dbs") loadAndRenderDbs();
+          else loadAndRenderUsers();
+        };
+
+        body.querySelectorAll("[data-dbm-tab]").forEach((tab) => {
+          tab.onclick = () => {
+            activeTab = tab.dataset.dbmTab;
+            loadCurrentTab();
+          };
+        });
+        document.getElementById("dbm-refresh").onclick = loadCurrentTab;
+        loadCurrentTab();
+      },
+      onClose: () => {
+        if (onDone) onDone();
+      },
+    }
+  );
+}
+
+async function viewDatabases(main) {
+  const u = state.targetProfile;
+  const data = await api(`/api/users/${targetSlug()}/databases`);
+  const dockerStatus = data.docker_status || {};
+  const isDockerReady = dockerStatus.status === "ready";
+  const networks = data.networks || [];
+  const customNets = dbCustomNetworks(networks);
+  const catalog = data.catalog || {};
+  const portStart = data.port_start;
+  const portEnd = data.port_end;
+  const suggestedPort = data.suggested_port;
+  const instances = data.instances || [];
+  const isSuspended = u?.status === "suspended";
+
+  const totalCount = instances.length;
+  const runningCount = instances.filter((x) => x.status === "running").length;
+  const mysqlCount = instances.filter((x) => x.engine === "mysql").length;
+  const mongoCount = instances.filter((x) => x.engine === "mongo").length;
+  const pgCount = instances.filter((x) => x.engine === "postgres").length;
+  const exposedCount = instances.filter((x) => x.host_port != null).length;
+
+  main.innerHTML = `
+    <div class="page-head">
+      <div class="page-title-group">
+        <h2>原生数据库 ${statusBadge(dockerStatus.status || "not_initialized")}</h2>
+        <p class="page-sub">
+          基于每用户 Rootless Docker 网络部署 MySQL / MongoDB / PostgreSQL · 同网络内 hostname 唯一 · 持久化数据托管
+        </p>
+      </div>
+      <div class="row">
+        <button class="btn btn-sm" id="db-refresh">刷新</button>
+        <button class="btn btn-sm" id="db-goto-docker">Docker 网络</button>
+        <button class="btn btn-sm btn-primary" id="db-create-btn" ${!isDockerReady || isSuspended ? "disabled" : ""}>+ 创建数据库主机</button>
+      </div>
+    </div>
+
+    ${
+      !isDockerReady
+        ? `<div class="card">
+             <div class="empty-state" style="padding:26px 18px">
+               <div class="empty-state-title">${dockerStatus.installed ? "Rootless Docker 服务当前未运行" : "尚未初始化 Rootless Docker 服务"}</div>
+               <div class="small">${dockerStatus.installed ? "启动用户态 Docker 服务后即可创建、启停并管理原生数据库主机。" : "一键初始化独立的用户态 Docker 引擎与网络环境后，即可创建 MySQL / MongoDB / PostgreSQL 主机。"}</div>
+               <div class="row" style="margin-top:10px">
+                 <button class="btn btn-primary" id="db-docker-cta" ${isSuspended ? "disabled" : ""}>${dockerStatus.installed ? "立即启动 Docker 服务" : "一键初始化 Docker"}</button>
+                 <button class="btn" id="db-docker-goto">前往 Docker 管理</button>
+               </div>
+               ${dockerStatus.error ? `<div class="small" style="color:var(--danger);margin-top:6px">${esc(dockerStatus.error)}</div>` : ""}
+             </div>
+           </div>`
+        : ""
+    }
+
+    <div class="grid-4">
+      <div class="stat-card">
+        <div class="stat-label">实例总数</div>
+        <div class="stat-value tabular">${totalCount}</div>
+        <div class="stat-sub">MySQL ${mysqlCount} · Mongo ${mongoCount} · PG ${pgCount}</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">运行中实例</div>
+        <div class="stat-value tabular" style="color:${runningCount > 0 ? "var(--success)" : "var(--text)"}">${runningCount} <span class="muted" style="font-weight:500">/ ${totalCount}</span></div>
+        <div class="stat-sub">${isDockerReady ? "Docker 引擎就绪" : "等待 Docker 就绪"}</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">自定义 Docker 网络</div>
+        <div class="stat-value tabular">${customNets.length}</div>
+        <div class="stat-sub">支持同网络内 hostname 服务发现</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">已映射宿主机端口</div>
+        <div class="stat-value tabular">${exposedCount}</div>
+        <div class="stat-sub mono">${portStart && portEnd ? `端口池 ${portStart}–${portEnd}` : "仅 Docker 内网通信"}</div>
+      </div>
+    </div>
+
+    <div class="toolbar">
+      <div class="seg-tabs">
+        ${[
+          ["all", "全部", totalCount],
+          ["mysql", "MySQL", mysqlCount],
+          ["mongo", "MongoDB", mongoCount],
+          ["postgres", "PostgreSQL", pgCount],
+        ]
+          .map(
+            ([k, lbl, cnt]) =>
+              `<button class="seg-btn ${state.databaseEngineFilter === k ? "active" : ""}" data-db-eng="${k}">
+                 ${lbl} <span class="seg-count">${cnt}</span>
+               </button>`
+          )
+          .join("")}
+      </div>
+      <div class="row">
+        <input id="db-search" class="search-input" type="text" placeholder="搜索名称 / hostname / 网络…" value="${esc(state.databaseQuery)}" />
+      </div>
+    </div>
+
+    <div class="card card-tight" id="db-table-wrap"></div>
+  `;
+
+  const tableWrap = document.getElementById("db-table-wrap");
+
+  const renderInstancesTable = () => {
+    const q = (state.databaseQuery || "").trim().toLowerCase();
+    const engFilter = state.databaseEngineFilter || "all";
+    const filtered = instances.filter((inst) => {
+      if (engFilter !== "all" && inst.engine !== engFilter) return false;
+      if (q) {
+        const hay = `${inst.name} ${inst.hostname} ${inst.docker_network} ${inst.image} ${inst.container_name} ${inst.host_port || ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    if (filtered.length === 0) {
+      tableWrap.innerHTML = `
+        <div class="empty-state">
+          <div class="empty-state-title">${q || engFilter !== "all" ? "没有匹配的数据库实例" : "暂无数据库主机"}</div>
+          <div class="small">${
+            q || engFilter !== "all"
+              ? "请尝试切换引擎筛选或清空搜索关键词。"
+              : isDockerReady
+                ? "点击右上角「+ 创建数据库主机」，在指定 Docker 网络中快速部署 MySQL、MongoDB 或 PostgreSQL。"
+                : "请先启动或初始化 Rootless Docker 服务。"
+          }</div>
+          ${
+            !q && engFilter === "all" && isDockerReady && !isSuspended
+              ? `<button class="btn btn-primary btn-sm" id="db-empty-create" style="margin-top:6px">+ 创建第一个数据库主机</button>`
+              : ""
+          }
+        </div>
+      `;
+      const emptyBtn = document.getElementById("db-empty-create");
+      if (emptyBtn) {
+        emptyBtn.onclick = () =>
+          openDbCreateModal({
+            networks,
+            catalog,
+            portStart,
+            portEnd,
+            suggestedPort,
+            onDone: () => viewDatabases(main),
+          });
+      }
+      return;
+    }
+
+    tableWrap.innerHTML = `
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>实例 / Hostname</th>
+              <th>引擎与镜像标签</th>
+              <th>Docker 网络</th>
+              <th>状态</th>
+              <th>端口与持久化数据目录</th>
+              <th style="text-align:right">操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${filtered
+              .map((inst) => {
+                const isRunning = inst.status === "running";
+                const isCreating = inst.status === "creating";
+                const portHtml =
+                  inst.host_port != null
+                    ? `<span class="port-pill">${esc(inst.bind_ip || "127.0.0.1")}:${esc(inst.host_port)} → ${esc(inst.container_port)}</span>`
+                    : `<span class="badge">仅内网 :${esc(inst.container_port)}</span>`;
+                return `
+                  <tr>
+                    <td>
+                      <div class="row" style="gap:6px">
+                        <strong class="mono">${esc(inst.name || inst.hostname)}</strong>
+                        <span class="chip" title="Docker 网络内 DNS 主机名">host: ${esc(inst.hostname)}</span>
+                      </div>
+                      <div class="mono small muted">${esc(inst.container_name)}</div>
+                    </td>
+                    <td>
+                      <div class="row" style="gap:6px">
+                        ${dbEngineBadge(inst.engine)}
+                        <span class="chip">${esc(inst.tag)}</span>
+                      </div>
+                    </td>
+                    <td>
+                      <div><span class="badge badge-info mono">${esc(inst.docker_network)}</span></div>
+                      ${inst.network_ip ? `<div class="mono small muted" style="margin-top:3px">${esc(inst.network_ip)}</div>` : ""}
+                    </td>
+                    <td>${statusBadge(inst.status)}</td>
+                    <td>
+                      <div>${portHtml}</div>
+                      <span class="mono small muted db-data-path" title="${esc(inst.data_path)}">${esc(inst.data_path || inst.data_subdir)}</span>
+                    </td>
+                    <td style="text-align:right;white-space:nowrap">
+                      <div class="row-end" style="gap:5px">
+                        <button class="btn btn-sm btn-primary" data-db-manage="${inst.id}" ${!isRunning || isSuspended ? 'disabled title="实例需处于运行中状态"' : ""}>库内管理</button>
+                        <button class="btn btn-sm" data-db-conn="${inst.id}">连接信息</button>
+                        ${
+                          isRunning
+                            ? `<button class="btn btn-sm" data-db-op="restart" data-id="${inst.id}" ${isSuspended ? "disabled" : ""}>重启</button>
+                               <button class="btn btn-sm" data-db-op="stop" data-id="${inst.id}" ${isSuspended ? "disabled" : ""}>停止</button>`
+                            : `<button class="btn btn-sm" data-db-op="start" data-id="${inst.id}" ${isCreating || isSuspended ? "disabled" : ""}>启动</button>`
+                        }
+                        <button class="btn btn-sm" data-db-logs="${inst.id}">日志</button>
+                        <button class="btn btn-sm btn-danger-outline" data-db-del="${inst.id}" ${isCreating ? 'disabled title="正在创建中，请稍候"' : ""}>删除</button>
+                      </div>
+                    </td>
+                  </tr>
+                `;
+              })
+              .join("")}
+          </tbody>
+        </table>
+      </div>
+    `;
+
+    tableWrap.querySelectorAll("[data-db-manage]").forEach((btn) => {
+      btn.onclick = () => {
+        const inst = instances.find((x) => x.id === Number(btn.dataset.dbManage));
+        if (inst) openDbManageModal(inst, () => viewDatabases(main));
+      };
+    });
+
+    tableWrap.querySelectorAll("[data-db-conn]").forEach((btn) => {
+      btn.onclick = () => {
+        const inst = instances.find((x) => x.id === Number(btn.dataset.dbConn));
+        if (inst) openDbConnectionModal(inst);
+      };
+    });
+
+    tableWrap.querySelectorAll("[data-db-op]").forEach((btn) => {
+      btn.onclick = async () => {
+        const id = Number(btn.dataset.id);
+        const op = btn.dataset.dbOp;
+        btn.disabled = true;
+        try {
+          await api(`/api/users/${targetSlug()}/databases/${id}/action`, {
+            method: "POST",
+            body: { op },
+          });
+          toast("数据库实例状态已更新");
+          await viewDatabases(main);
+        } catch (err) {
+          toast(err.message, "err");
+          btn.disabled = false;
+        }
+      };
+    });
+
+    tableWrap.querySelectorAll("[data-db-logs]").forEach((btn) => {
+      btn.onclick = () => {
+        const inst = instances.find((x) => x.id === Number(btn.dataset.dbLogs));
+        if (inst) openDbLogsModal(inst);
+      };
+    });
+
+    tableWrap.querySelectorAll("[data-db-del]").forEach((btn) => {
+      btn.onclick = () => {
+        const inst = instances.find((x) => x.id === Number(btn.dataset.dbDel));
+        if (inst) openDbDeleteModal(inst, () => viewDatabases(main));
+      };
+    });
+  };
+
+  renderInstancesTable();
+
+  main.querySelectorAll("[data-db-eng]").forEach((btn) => {
+    btn.onclick = () => {
+      state.databaseEngineFilter = btn.dataset.dbEng;
+      main.querySelectorAll("[data-db-eng]").forEach((el) =>
+        el.classList.toggle("active", el.dataset.dbEng === state.databaseEngineFilter)
+      );
+      renderInstancesTable();
+    };
+  });
+
+  document.getElementById("db-search").oninput = (e) => {
+    state.databaseQuery = e.target.value;
+    renderInstancesTable();
+  };
+  document.getElementById("db-refresh").onclick = () => viewDatabases(main);
+  document.getElementById("db-goto-docker").onclick = () => {
+    state.dockerTab = "networks";
+    navigateTo("docker");
+  };
+
+  const createBtn = document.getElementById("db-create-btn");
+  if (createBtn) {
+    createBtn.onclick = () =>
+      openDbCreateModal({
+        networks,
+        catalog,
+        portStart,
+        portEnd,
+        suggestedPort,
+        onDone: () => viewDatabases(main),
+      });
+  }
+
+  const dockerGotoBtn = document.getElementById("db-docker-goto");
+  if (dockerGotoBtn) {
+    dockerGotoBtn.onclick = () => navigateTo("docker");
+  }
+
+  const dockerCtaBtn = document.getElementById("db-docker-cta");
+  if (dockerCtaBtn) {
+    dockerCtaBtn.onclick = dockerStatus.installed
+      ? async () => {
+          dockerCtaBtn.disabled = true;
+          try {
+            await api(`/api/users/${targetSlug()}/docker/start`, { method: "POST" });
+            toast("Docker 服务已启动");
+            await viewDatabases(main);
+          } catch (err) {
+            toast(err.message, "err");
+            dockerCtaBtn.disabled = false;
+          }
+        }
+      : async () => {
+          try {
+            const res = await api(`/api/users/${targetSlug()}/docker/init`, { method: "POST" });
+            openJobModal(res.job_id, "初始化 Docker", () => viewDatabases(main));
+          } catch (err) {
+            toast(err.message, "err");
+          }
+        };
+  }
 }
 
 /* 5. Antigravity CLI */

@@ -700,6 +700,118 @@ class MockWorker:
             return {"uploaded": True, "path": f"/{item['name']}", "size": len(item["buf"])}
         if action == "files.delete":
             return {"deleted": list(p["paths"]), "count": len(p["paths"])}
+        if action == "db.instances.status_batch":
+            uname = p["username"]
+            store = getattr(self, "db_instances", {}).get(uname, {})
+            statuses = {}
+            for cname in p.get("containers") or []:
+                rec = store.get(cname)
+                if rec is None:
+                    statuses[cname] = {"id": "", "status": "missing", "running": False, "network_ip": ""}
+                else:
+                    statuses[cname] = {
+                        "id": rec["container_id"],
+                        "status": rec["status"],
+                        "running": rec["status"] == "running",
+                        "network_ip": rec["network_ip"],
+                    }
+            return {"statuses": statuses}
+        if action == "db.instances.create":
+            from web.app.worker_client import WorkerError
+            if getattr(self, "db_create_fail", False):
+                raise WorkerError("mock db create failure")
+            uname = p["username"]
+            cname = p["container_name"]
+            store = getattr(self, "db_instances", None)
+            if store is None:
+                store = {}
+                self.db_instances = store
+            ustore = store.setdefault(uname, {})
+            cid = f"db{len(ustore) + 1:010d}abcdef"
+            ustore[cname] = {
+                "container_id": cid,
+                "status": "running",
+                "network_ip": f"172.30.0.{10 + len(ustore)}",
+            }
+            return {
+                "container_id": cid,
+                "container_name": cname,
+                "data_path": f"/mnt/data/upanel-databases/{uname}/{p['data_subdir']}",
+                "status": "running",
+                "ready": True,
+                "network_ip": ustore[cname]["network_ip"],
+                "log": "database ready",
+            }
+        if action == "db.instances.action":
+            uname = p["username"]
+            cname = p["container"]
+            op = p["op"]
+            rec = getattr(self, "db_instances", {}).get(uname, {}).get(cname)
+            new_status = "exited" if op == "stop" else "running"
+            if rec is not None:
+                rec["status"] = new_status
+            return {
+                "container": cname,
+                "op": op,
+                "status": new_status,
+                "network_ip": rec["network_ip"] if rec else "",
+            }
+        if action == "db.instances.delete":
+            uname = p["username"]
+            cname = p["container"]
+            getattr(self, "db_instances", {}).get(uname, {}).pop(cname, None)
+            return {"deleted": True, "delete_data": bool(p.get("delete_data", False))}
+        if action == "db.instances.logs":
+            return {"container": p["container"], "tail": p.get("tail", 200), "logs": "2026-12-20T00:00:00Z db ready"}
+        if action == "db.instances.inspect":
+            return {"id": p["container"], "name": p["container"], "state": {"status": "running", "running": True}, "env": ["PATH=/usr/bin"]}
+        if action == "db.databases.list":
+            cname = p["container"]
+            store = getattr(self, "db_databases", {})
+            return {"databases": list(store.get(cname, [{"name": "appdb", "charset": "utf8mb4", "collation": "utf8mb4_unicode_ci", "owner": p["admin_user"], "size_bytes": 8192, "system": False}]))}
+        if action == "db.databases.create":
+            cname = p["container"]
+            store = getattr(self, "db_databases", None)
+            if store is None:
+                store = {}
+                self.db_databases = store
+            items = store.setdefault(cname, [])
+            items.append({"name": p["database"], "charset": p.get("charset", "utf8mb4"), "collation": p.get("collation", "utf8mb4_unicode_ci"), "owner": p["admin_user"], "size_bytes": 8192, "system": False})
+            return {"ok": True, "database": p["database"]}
+        if action == "db.databases.delete":
+            cname = p["container"]
+            store = getattr(self, "db_databases", {})
+            store[cname] = [d for d in store.get(cname, []) if d["name"] != p["database"]]
+            return {"deleted": True, "database": p["database"]}
+        if action == "db.users.list":
+            cname = p["container"]
+            store = getattr(self, "db_users", {})
+            return {"users": list(store.get(cname, [{"user": p["admin_user"], "host": "%", "auth_db": "admin", "roles": [], "grants": [], "system": True}]))}
+        if action == "db.users.create":
+            cname = p["container"]
+            store = getattr(self, "db_users", None)
+            if store is None:
+                store = {}
+                self.db_users = store
+            items = store.setdefault(cname, [])
+            items.append({"user": p["db_user"], "host": p.get("host", "%"), "auth_db": p.get("auth_db", "admin"), "roles": [], "grants": [], "system": False})
+            return {"ok": True, "db_user": p["db_user"]}
+        if action == "db.users.delete":
+            cname = p["container"]
+            store = getattr(self, "db_users", {})
+            store[cname] = [u for u in store.get(cname, []) if u["user"] != p["db_user"]]
+            return {"deleted": True, "db_user": p["db_user"]}
+        if action == "db.users.grant":
+            return {"ok": True}
+        if action == "db.users.reset_password":
+            return {"ok": True}
+        if action == "db.user.cleanup_data":
+            cleanups = getattr(self, "db_user_cleanups", None)
+            if cleanups is None:
+                cleanups = []
+                self.db_user_cleanups = cleanups
+            cleanups.append(p["username"])
+            return {"cleaned": True, "username": p["username"]}
         raise AssertionError(f"Unhandled mock action: {action}")
 
     async def acall(self, action: str, params: dict[str, Any] | None = None, *, timeout: float = 30.0) -> Any:
@@ -1643,3 +1755,408 @@ def test_node_hosting_and_file_manager_api_flow(env):
     assert dl_resp.status_code == 200
     assert dl_resp.content == b"upanel-stream-bytes"
     assert alice.post("/api/users/me/files/delete", headers=al_h, json={"paths": ["/demo.bin"]}).status_code == 200
+
+
+def _wait_job(client: TestClient, job_id: str) -> dict[str, Any]:
+    jr: dict[str, Any] = {}
+    for _ in range(40):
+        jr = client.get(f"/api/jobs/{job_id}").json()["job"]
+        if jr["status"] in ("succeeded", "failed"):
+            return jr
+        time.sleep(0.05)
+    return jr
+
+
+def test_database_isolation_network_hostname_and_port_pool(env):
+    app, worker, settings = env
+    admin, ah = _login(app, "opsadmin", "AdminPass123!")
+
+    # Provision alice (ports 20100-20199) and bob (ports 20200-20299)
+    cr_a = admin.post("/api/admin/users", headers=ah, json={"username": "alice"}).json()
+    alice = TestClient(app)
+    act_a = alice.post(
+        "/api/auth/activate",
+        json={"token": cr_a["activation_token"], "password": "AlicePassword99!"},
+    ).json()
+    al_h = {"X-CSRF-Token": act_a["csrf_token"]}
+
+    cr_b = admin.post("/api/admin/users", headers=ah, json={"username": "bob"}).json()
+    bob = TestClient(app)
+    bob.post("/api/auth/activate", json={"token": cr_b["activation_token"], "password": "BobPassword99!"})
+
+    worker.docker_ready.update({"alice", "bob"})
+    worker.networks["alice"] = [
+        {"id": "neta1", "short_id": "neta1", "name": "net-a", "driver": "bridge", "builtin": False, "containers": []},
+        {"id": "netb1", "short_id": "netb1", "name": "net-b", "driver": "bridge", "builtin": False, "containers": []},
+    ]
+
+    # Isolation: alice cannot access bob's databases; admin can delegate for alice
+    assert alice.get("/api/users/bob/databases").status_code == 403
+    assert admin.get("/api/users/alice/databases").status_code == 200
+
+    # Reject default bridge/host/none networks and localhost hostname
+    for bad_net in ("bridge", "host", "none"):
+        assert (
+            alice.post(
+                "/api/users/me/databases",
+                headers=al_h,
+                json={"engine": "mysql", "docker_network": bad_net, "hostname": "db-main"},
+            ).status_code
+            == 400
+        )
+    assert (
+        alice.post(
+            "/api/users/me/databases",
+            headers=al_h,
+            json={"engine": "mysql", "docker_network": "net-a", "hostname": "localhost"},
+        ).status_code
+        == 400
+    )
+
+    # Reject out-of-range host port
+    assert (
+        alice.post(
+            "/api/users/me/databases",
+            headers=al_h,
+            json={
+                "engine": "mysql",
+                "docker_network": "net-a",
+                "hostname": "db-main",
+                "expose_host_port": True,
+                "host_port": 20050,
+            },
+        ).status_code
+        == 400
+    )
+
+    # Create MySQL on net-a with exposed host port 20105
+    r1 = alice.post(
+        "/api/users/me/databases",
+        headers=al_h,
+        json={
+            "engine": "mysql",
+            "tag": "8.4",
+            "docker_network": "net-a",
+            "hostname": "db-main",
+            "name": "Primary MySQL",
+            "expose_host_port": True,
+            "host_port": 20105,
+        },
+    )
+    assert r1.status_code == 200, r1.text
+    db1_id = r1.json()["instance"]["id"]
+    assert _wait_job(alice, r1.json()["job_id"])["status"] == "succeeded"
+
+    # Same hostname on same Docker network -> 409
+    r_dup_host = alice.post(
+        "/api/users/me/databases",
+        headers=al_h,
+        json={"engine": "postgres", "docker_network": "net-a", "hostname": "db-main"},
+    )
+    assert r_dup_host.status_code == 409
+
+    # Same hostname on DIFFERENT Docker network -> 200
+    r2 = alice.post(
+        "/api/users/me/databases",
+        headers=al_h,
+        json={"engine": "postgres", "docker_network": "net-b", "hostname": "db-main"},
+    )
+    assert r2.status_code == 200, r2.text
+    db2_id = r2.json()["instance"]["id"]
+    assert _wait_job(alice, r2.json()["job_id"])["status"] == "succeeded"
+
+    # Cross-module port collision: DB port 20105 cannot be reused by DB, node_apps, or proxy_routes
+    assert (
+        alice.post(
+            "/api/users/me/databases",
+            headers=al_h,
+            json={
+                "engine": "mongo",
+                "docker_network": "net-a",
+                "hostname": "mongo-1",
+                "expose_host_port": True,
+                "host_port": 20105,
+            },
+        ).status_code
+        == 409
+    )
+    assert (
+        alice.post(
+            "/api/users/me/node/apps",
+            headers=al_h,
+            json={
+                "name": "api-clash",
+                "cwd": "/mnt/data/home/alice/api",
+                "node_version": "22.14.0",
+                "start_cmd": "npm start",
+                "port": 20105,
+            },
+        ).status_code
+        == 400
+    )
+
+    dom_id = admin.get("/api/domains").json()["domains"][0]["id"]
+    assert (
+        alice.post(
+            "/api/users/me/routes",
+            headers=al_h,
+            json={"kind": "subdomain", "base_domain_id": dom_id, "subdomain_label": "web1", "target_port": 20106},
+        ).status_code
+        == 200
+    )
+    assert (
+        alice.post(
+            "/api/users/me/databases",
+            headers=al_h,
+            json={
+                "engine": "mongo",
+                "docker_network": "net-a",
+                "hostname": "mongo-clash",
+                "expose_host_port": True,
+                "host_port": 20106,
+            },
+        ).status_code
+        == 409
+    )
+
+    # Admin cannot shrink alice's port range below active DB host_port (20105)
+    shrink = admin.patch(
+        "/api/admin/users/alice",
+        headers=ah,
+        json={"port_start": 20110, "port_end": 20199},
+    )
+    assert shrink.status_code == 400
+
+    # Delete db1 frees port 20105 for reuse
+    assert alice.delete(f"/api/users/me/databases/{db1_id}?delete_data=false", headers=al_h).status_code == 200
+    r_reuse = alice.post(
+        "/api/users/me/databases",
+        headers=al_h,
+        json={
+            "engine": "mongo",
+            "docker_network": "net-a",
+            "hostname": "mongo-reused",
+            "expose_host_port": True,
+            "host_port": 20105,
+        },
+    )
+    assert r_reuse.status_code == 200, r_reuse.text
+    assert _wait_job(alice, r_reuse.json()["job_id"])["status"] == "succeeded"
+
+    # Suspend marks running DBs stopped and blocks mutations; delete user cleans DB rows & host data
+    assert admin.post("/api/admin/users/alice/suspend", headers=ah).status_code == 200
+    with get_conn(settings.db_path) as conn:
+        statuses = {
+            r["status"]
+            for r in conn.execute("SELECT status FROM db_instances WHERE user_id = ?", (act_a["user"]["id"],)).fetchall()
+        }
+    assert statuses == {"stopped"}
+    assert admin.post(f"/api/users/alice/databases/{db2_id}/action", headers=ah, json={"op": "start"}).status_code == 400
+
+    assert admin.delete("/api/admin/users/alice?confirm=alice", headers=ah).status_code == 200
+    assert "alice" in getattr(worker, "db_user_cleanups", [])
+    with get_conn(settings.db_path) as conn:
+        cnt = conn.execute("SELECT COUNT(*) FROM db_instances WHERE user_id = ?", (act_a["user"]["id"],)).fetchone()[0]
+        assert cnt == 0
+
+
+def test_database_creating_reconciliation_credentials_and_in_db_ops(env):
+    app, worker, settings = env
+    admin, ah = _login(app, "opsadmin", "AdminPass123!")
+    worker.docker_ready.add("opsadmin")
+    worker.networks["opsadmin"] = [
+        {"id": "net01", "short_id": "net01", "name": "db-net", "driver": "bridge", "builtin": False, "containers": []}
+    ]
+
+    # Create MySQL, Postgres, and Mongo instances
+    created_ids = {}
+    for engine, host, port in [
+        ("mysql", "mysql-host", 20011),
+        ("postgres", "pg-host", None),
+        ("mongo", "mongo-host", 20012),
+    ]:
+        body: dict[str, Any] = {
+            "engine": engine,
+            "docker_network": "db-net",
+            "hostname": host,
+            "admin_password": f"Fake{engine.title()}Pass123!",
+        }
+        if port is not None:
+            body["expose_host_port"] = True
+            body["host_port"] = port
+        resp = admin.post("/api/users/me/databases", headers=ah, json=body)
+        assert resp.status_code == 200, resp.text
+        inst = resp.json()["instance"]
+        created_ids[engine] = inst["id"]
+        assert _wait_job(admin, resp.json()["job_id"])["status"] == "succeeded"
+
+    # List endpoint omits admin_password; connection endpoint reveals URIs and external SSH tunnel
+    lst = admin.get("/api/users/me/databases").json()
+    assert len(lst["instances"]) == 3
+    for item in lst["instances"]:
+        assert "admin_password" not in item
+
+    conn_pg = admin.get(f"/api/users/me/databases/{created_ids['postgres']}/connection").json()
+    assert conn_pg["admin_password"] == "FakePostgresPass123!"
+    assert conn_pg["internal"]["host"] == "pg-host"
+    assert conn_pg["internal"]["port"] == 5432
+    assert conn_pg["external"] is None
+
+    conn_my = admin.get(f"/api/users/me/databases/{created_ids['mysql']}/connection").json()
+    assert conn_my["external"]["host"] == "127.0.0.1"
+    assert conn_my["external"]["port"] == 20011
+    assert "-L 20011:127.0.0.1:20011" in conn_my["external"]["ssh_tunnel"]
+
+    # Lifecycle & logs
+    assert admin.post(f"/api/users/me/databases/{created_ids['mysql']}/action", headers=ah, json={"op": "stop"}).status_code == 200
+    assert admin.post(f"/api/users/me/databases/{created_ids['mysql']}/action", headers=ah, json={"op": "start"}).status_code == 200
+    assert "db ready" in admin.get(f"/api/users/me/databases/{created_ids['mysql']}/logs?tail=50").json()["logs"]
+
+    # In-DB operations: databases, users, grants, reset-password
+    mid = created_ids["mysql"]
+    pid = created_ids["postgres"]
+    mgid = created_ids["mongo"]
+
+    assert admin.post(f"/api/users/me/databases/{mid}/dbs", headers=ah, json={"database": "orders"}).status_code == 200
+    assert any(d["name"] == "orders" for d in admin.get(f"/api/users/me/databases/{mid}/dbs").json()["databases"])
+    assert admin.delete(f"/api/users/me/databases/{mid}/dbs/orders", headers=ah).status_code == 200
+
+    assert (
+        admin.post(
+            f"/api/users/me/databases/{mid}/users",
+            headers=ah,
+            json={"db_user": "svc_app", "db_password": "FakeSvcPassword123!", "host": "%", "database": "appdb", "privileges": "read_write"},
+        ).status_code
+        == 200
+    )
+    assert any(u["user"] == "svc_app" for u in admin.get(f"/api/users/me/databases/{mid}/users").json()["users"])
+    assert (
+        admin.post(
+            f"/api/users/me/databases/{mid}/users/grants",
+            headers=ah,
+            json={"db_user": "svc_app", "host": "%", "database": "*", "privileges": "read", "op": "grant"},
+        ).status_code
+        == 200
+    )
+    assert admin.delete(f"/api/users/me/databases/{mid}/users/svc_app?host=%25", headers=ah).status_code == 200
+
+    # Password reset syncs admin_password ONLY for root@% (mysql), postgres (postgres), root@admin (mongo)
+    r_my_local = admin.post(
+        f"/api/users/me/databases/{mid}/users/reset-password",
+        headers=ah,
+        json={"db_user": "root", "host": "127.0.0.1", "new_password": "FakeLocalOnlyPw123!"},
+    )
+    assert r_my_local.status_code == 200 and r_my_local.json()["synced_admin"] is False
+    assert admin.get(f"/api/users/me/databases/{mid}/connection").json()["admin_password"] == "FakeMysqlPass123!"
+
+    r_my_adm = admin.post(
+        f"/api/users/me/databases/{mid}/users/reset-password",
+        headers=ah,
+        json={"db_user": "root", "host": "%", "new_password": "FakeSyncedMysql123!"},
+    )
+    assert r_my_adm.status_code == 200 and r_my_adm.json()["synced_admin"] is True
+    assert admin.get(f"/api/users/me/databases/{mid}/connection").json()["admin_password"] == "FakeSyncedMysql123!"
+
+    r_pg_adm = admin.post(
+        f"/api/users/me/databases/{pid}/users/reset-password",
+        headers=ah,
+        json={"db_user": "postgres", "new_password": "FakeSyncedPg123!"},
+    )
+    assert r_pg_adm.status_code == 200 and r_pg_adm.json()["synced_admin"] is True
+    assert admin.get(f"/api/users/me/databases/{pid}/connection").json()["admin_password"] == "FakeSyncedPg123!"
+
+    r_mg_app = admin.post(
+        f"/api/users/me/databases/{mgid}/users/reset-password",
+        headers=ah,
+        json={"db_user": "root", "auth_db": "appdb", "new_password": "FakeNonAdminMongo123!"},
+    )
+    assert r_mg_app.status_code == 200 and r_mg_app.json()["synced_admin"] is False
+    assert admin.get(f"/api/users/me/databases/{mgid}/connection").json()["admin_password"] == "FakeMongoPass123!"
+
+    r_mg_adm = admin.post(
+        f"/api/users/me/databases/{mgid}/users/reset-password",
+        headers=ah,
+        json={"db_user": "root", "auth_db": "admin", "new_password": "FakeSyncedMongo123!"},
+    )
+    assert r_mg_adm.status_code == 200 and r_mg_adm.json()["synced_admin"] is True
+    assert admin.get(f"/api/users/me/databases/{mgid}/connection").json()["admin_password"] == "FakeSyncedMongo123!"
+
+    # Audit logs must never store DB passwords
+    audit_blob = str(admin.get("/api/admin/audit").json()["logs"])
+    for secret in (
+        "FakeMysqlPass123!",
+        "FakeSyncedMysql123!",
+        "FakeSvcPassword123!",
+        "FakeSyncedPg123!",
+        "FakeSyncedMongo123!",
+    ):
+        assert secret not in audit_blob
+
+    # Stuck "creating" reconciliation & active-create deletion protection
+    now = utc_now()
+    with get_conn(settings.db_path) as conn:
+        uid = conn.execute("SELECT id FROM users WHERE username = 'opsadmin'").fetchone()["id"]
+        conn.execute(
+            """
+            INSERT INTO db_instances
+                (user_id, name, container_name, container_id, engine, tag, image,
+                 docker_network, hostname, container_port, host_port, bind_ip,
+                 data_subdir, data_path, admin_user, admin_password, initial_db,
+                 status, created_at, updated_at)
+            VALUES (?, 'stuck', 'upanel-db-mysql-stuck-000111', '', 'mysql', '8.4', 'mysql:8.4',
+                    'db-net', 'stuck-db', 3306, NULL, '127.0.0.1',
+                    'mysql-stuck-000111', '/mnt/data/upanel-databases/opsadmin/mysql-stuck-000111',
+                    'root', 'FakeStuckPass123!', '', 'creating', ?, ?)
+            """,
+            (uid, now, now),
+        )
+        stuck_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+        conn.execute(
+            """
+            INSERT INTO db_instances
+                (user_id, name, container_name, container_id, engine, tag, image,
+                 docker_network, hostname, container_port, host_port, bind_ip,
+                 data_subdir, data_path, admin_user, admin_password, initial_db,
+                 status, created_at, updated_at)
+            VALUES (?, 'active-create', 'upanel-db-mysql-act-000222', '', 'mysql', '8.4', 'mysql:8.4',
+                    'db-net', 'active-db', 3306, NULL, '127.0.0.1',
+                    'mysql-act-000222', '/mnt/data/upanel-databases/opsadmin/mysql-act-000222',
+                    'root', 'FakeActivePass123!', '', 'creating', ?, ?)
+            """,
+            (uid, now, now),
+        )
+        active_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+        conn.execute(
+            """
+            INSERT INTO jobs (id, target_user_id, actor_user_id, action, status, created_at)
+            VALUES ('job-active-db-create', ?, ?, 'db.instance.create', 'running', ?)
+            """,
+            (uid, uid, now),
+        )
+        conn.commit()
+
+    # Delete while active create job is running -> 409
+    assert admin.delete(f"/api/users/me/databases/{active_id}", headers=ah).status_code == 409
+
+    # Finish active job and verify stuck row reconciles to 'error' on GET ""
+    with get_conn(settings.db_path) as conn:
+        conn.execute("UPDATE jobs SET status = 'failed' WHERE id = 'job-active-db-create'")
+        conn.commit()
+
+    by_id = {it["id"]: it for it in admin.get("/api/users/me/databases").json()["instances"]}
+    assert by_id[stuck_id]["status"] == "error"
+    assert admin.delete(f"/api/users/me/databases/{stuck_id}?delete_data=true", headers=ah).status_code == 200
+
+
+def test_static_assets_v12_no_cdn_and_hygiene():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    index_html = (root / "web" / "static" / "index.html").read_text(encoding="utf-8")
+    assert "/static/app.css?v=12" in index_html
+    assert "/static/app.js?v=12" in index_html
+    assert "http://" not in index_html and "https://" not in index_html
+
+    app_js = (root / "web" / "static" / "app.js").read_text(encoding="utf-8")
+    assert "viewDatabases" in app_js
+    assert '"databases"' in app_js or "'databases'" in app_js

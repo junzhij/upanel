@@ -106,6 +106,21 @@ ALLOWED_ACTIONS = frozenset(
         "files.upload_finish",
         "files.upload_abort",
         "files.read_chunk",
+        "db.instances.status_batch",
+        "db.instances.create",
+        "db.instances.action",
+        "db.instances.delete",
+        "db.instances.logs",
+        "db.instances.inspect",
+        "db.databases.list",
+        "db.databases.create",
+        "db.databases.delete",
+        "db.users.list",
+        "db.users.create",
+        "db.users.delete",
+        "db.users.grant",
+        "db.users.reset_password",
+        "db.user.cleanup_data",
     }
 )
 

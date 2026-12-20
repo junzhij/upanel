@@ -25,6 +25,7 @@ from shared.validators import ValidationError
 from worker.config import WorkerConfig
 from worker import (
     handlers_agy,
+    handlers_db,
     handlers_docker,
     handlers_files,
     handlers_metrics,
@@ -560,6 +561,53 @@ def dispatch_request(cfg: WorkerConfig, req: dict[str, Any]) -> dict[str, Any]:
                 offset=params.get("offset", 0),
                 length=params.get("length", 524288),
             )
+        elif action == "db.instances.status_batch":
+            result = handlers_db.status_batch_db_instances(
+                cfg, params.get("username"), params.get("containers")
+            )
+        elif action == "db.instances.create":
+            result = handlers_db.create_db_instance(cfg, params)
+        elif action == "db.instances.action":
+            result = handlers_db.action_db_instance(
+                cfg, params.get("username"), params.get("container"), params.get("op")
+            )
+        elif action == "db.instances.delete":
+            result = handlers_db.delete_db_instance(
+                cfg,
+                params.get("username"),
+                params.get("container"),
+                params.get("data_subdir"),
+                delete_data=bool(params.get("delete_data", False)),
+            )
+        elif action == "db.instances.logs":
+            result = handlers_db.logs_db_instance(
+                cfg,
+                params.get("username"),
+                params.get("container"),
+                tail=params.get("tail", 200),
+            )
+        elif action == "db.instances.inspect":
+            result = handlers_db.inspect_db_instance(
+                cfg, params.get("username"), params.get("container")
+            )
+        elif action == "db.databases.list":
+            result = handlers_db.list_databases(cfg, params)
+        elif action == "db.databases.create":
+            result = handlers_db.create_database(cfg, params)
+        elif action == "db.databases.delete":
+            result = handlers_db.delete_database(cfg, params)
+        elif action == "db.users.list":
+            result = handlers_db.list_users(cfg, params)
+        elif action == "db.users.create":
+            result = handlers_db.create_user(cfg, params)
+        elif action == "db.users.delete":
+            result = handlers_db.delete_user(cfg, params)
+        elif action == "db.users.grant":
+            result = handlers_db.grant_user(cfg, params)
+        elif action == "db.users.reset_password":
+            result = handlers_db.reset_password(cfg, params)
+        elif action == "db.user.cleanup_data":
+            result = handlers_db.cleanup_user_db_data(cfg, params.get("username"))
         else:
             return {"id": req_id, "ok": False, "result": None, "error": "Unknown action"}
         return {"id": req_id, "ok": True, "result": result, "error": None}

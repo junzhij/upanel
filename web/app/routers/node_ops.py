@@ -116,6 +116,12 @@ def _validate_user_port(
         ).fetchone()
     if dup:
         raise ValidationError(f"端口 {p} 已被托管应用 '{dup['name']}' 占用")
+    db_dup = conn.execute(
+        "SELECT name FROM db_instances WHERE user_id = ? AND host_port = ?",
+        (user["id"], p),
+    ).fetchone()
+    if db_dup:
+        raise ValidationError(f"端口 {p} 已被数据库实例 '{db_dup['name']}' 占用")
     return p
 
 
@@ -183,6 +189,13 @@ def _suggest_next_port(conn: sqlite3.Connection, user: sqlite3.Row) -> int | Non
         int(r["target_port"])
         for r in conn.execute(
             "SELECT target_port FROM proxy_routes WHERE user_id = ?",
+            (user["id"],),
+        ).fetchall()
+    }
+    used |= {
+        int(r["host_port"])
+        for r in conn.execute(
+            "SELECT host_port FROM db_instances WHERE user_id = ? AND host_port IS NOT NULL",
             (user["id"],),
         ).fetchall()
     }

@@ -1134,3 +1134,734 @@ def test_files_handlers_user_jail_archive_upload_and_guardrails(tmp_path, monkey
         handlers_files.files_delete(cfg, scope="system", paths=["/etc"])
     with pytest.raises(ValidationError):
         handlers_files.files_read(cfg, scope="system", path="/proc/version")
+
+
+def _setup_db_worker_env(tmp_path, monkeypatch, runner, *, socket_exists: bool = True):
+    import pwd as _pwd
+    from types import SimpleNamespace
+
+    home_alice = tmp_path / "home" / "alice"
+    home_alice.mkdir(parents=True, exist_ok=True)
+    fake_pw = SimpleNamespace(
+        pw_name="alice",
+        pw_uid=2001,
+        pw_gid=2001,
+        pw_dir=str(home_alice),
+        pw_shell="/bin/bash",
+    )
+    monkeypatch.setattr(_pwd, "getpwnam", lambda name: fake_pw)
+
+    sock_path = f"/run/user/{fake_pw.pw_uid}/docker.sock"
+    orig_exists = os.path.exists
+    monkeypatch.setattr(
+        os.path,
+        "exists",
+        lambda p: socket_exists if str(p) == sock_path else orig_exists(p),
+    )
+
+    chown_calls: list[tuple[str, int, int]] = []
+    cfg = _make_cfg(tmp_path, runner=runner)
+    cfg.chown_fn = lambda path, uid, gid: chown_calls.append((str(path), uid, gid))
+    return cfg, fake_pw, chown_calls
+
+
+def _dispatch_db(cfg: WorkerConfig, action: str, params: dict) -> dict:
+    from worker.main import dispatch_request
+
+    return dispatch_request(
+        cfg,
+        {
+            "id": f"test-{action}",
+            "token": cfg.worker_token,
+            "action": action,
+            "params": params,
+        },
+    )
+
+
+def test_db_instance_create_guardrails_and_uniqueness(tmp_path, monkeypatch):
+    import json
+
+    def noop_runner(argv, **kw):
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    # 1. Missing Docker socket is rejected
+    cfg_nosock, _pw, _ = _setup_db_worker_env(tmp_path, monkeypatch, noop_runner, socket_exists=False)
+    r_nosock = _dispatch_db(
+        cfg_nosock,
+        "db.instances.create",
+        {
+            "username": "alice",
+            "engine": "mysql",
+            "tag": "8.4",
+            "image": "mysql:8.4",
+            "docker_network": "app-net",
+            "hostname": "db-main",
+            "container_name": "upanel-db-mysql-db-main-abc123",
+            "data_subdir": "mysql-db-main-abc123",
+            "admin_user": "root",
+            "admin_password": "FakeDbPass123!",
+            "initial_db": "",
+            "host_port": None,
+            "bind_ip": "127.0.0.1",
+            "restart_policy": "unless-stopped",
+        },
+    )
+    assert r_nosock["ok"] is False
+
+    # 2. Rejects root user and built-in networks
+    state = {"net_rc": 0, "net_driver": "bridge", "attached": []}
+
+    def inspect_runner(argv, **kw):
+        idx = argv.index("docker")
+        dargs = list(argv[idx + 1 :])
+        if dargs[:2] == ["network", "inspect"]:
+            if state["net_rc"] != 0:
+                return subprocess.CompletedProcess(argv, 1, "", "Error: No such network")
+            containers = {
+                c["Id"]: {"Name": c["Name"].lstrip("/")} for c in state["attached"]
+            }
+            payload = [
+                {
+                    "Name": dargs[-1],
+                    "Driver": state["net_driver"],
+                    "Containers": containers,
+                }
+            ]
+            return subprocess.CompletedProcess(argv, 0, json.dumps(payload), "")
+        if dargs[0] == "inspect":
+            return subprocess.CompletedProcess(argv, 0, json.dumps(state["attached"]), "")
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    cfg, _pw, _ = _setup_db_worker_env(tmp_path, monkeypatch, inspect_runner, socket_exists=True)
+
+    base_params = {
+        "username": "alice",
+        "engine": "mysql",
+        "tag": "8.4",
+        "image": "mysql:8.4",
+        "docker_network": "app-net",
+        "hostname": "db-main",
+        "container_name": "upanel-db-mysql-db-main-abc123",
+        "data_subdir": "mysql-db-main-abc123",
+        "admin_user": "root",
+        "admin_password": "FakeDbPass123!",
+        "initial_db": "",
+        "host_port": None,
+        "bind_ip": "127.0.0.1",
+        "restart_policy": "unless-stopped",
+    }
+
+    assert _dispatch_db(cfg, "db.instances.create", {**base_params, "username": "root"})["ok"] is False
+
+    for builtin_net in ("bridge", "host", "none"):
+        r_net = _dispatch_db(cfg, "db.instances.create", {**base_params, "docker_network": builtin_net})
+        assert r_net["ok"] is False
+
+    # Missing network
+    state["net_rc"] = 1
+    assert _dispatch_db(cfg, "db.instances.create", base_params)["ok"] is False
+    state["net_rc"] = 0
+
+    # Duplicate Config.Hostname on same network
+    state["attached"] = [
+        {
+            "Id": "aaaa1111bbbb2222cccc3333",
+            "Name": "/other-container",
+            "Config": {"Hostname": "db-main"},
+            "NetworkSettings": {"Networks": {"app-net": {"Aliases": ["aaaa1111bbbb"]}}},
+        }
+    ]
+    r_dup_host = _dispatch_db(cfg, "db.instances.create", base_params)
+    assert r_dup_host["ok"] is False
+    assert "db-main" in r_dup_host["error"]
+
+    # Duplicate container Name on same network
+    state["attached"] = [
+        {
+            "Id": "aaaa1111bbbb2222cccc3333",
+            "Name": "/db-main",
+            "Config": {"Hostname": "other-host"},
+            "NetworkSettings": {"Networks": {"app-net": {"Aliases": ["aaaa1111bbbb"]}}},
+        }
+    ]
+    assert _dispatch_db(cfg, "db.instances.create", base_params)["ok"] is False
+
+    # Duplicate network alias on same network
+    state["attached"] = [
+        {
+            "Id": "aaaa1111bbbb2222cccc3333",
+            "Name": "/other-container",
+            "Config": {"Hostname": "other-host"},
+            "NetworkSettings": {"Networks": {"app-net": {"Aliases": ["aaaa1111bbbb", "db-main"]}}},
+        }
+    ]
+    assert _dispatch_db(cfg, "db.instances.create", base_params)["ok"] is False
+
+
+@pytest.mark.parametrize(
+    "engine,tag,host_port,expected_target,expected_db_port",
+    [
+        ("mysql", "8.4", 20105, "/var/lib/mysql", 3306),
+        ("postgres", "18-alpine", None, "/var/lib/postgresql/data", 5432),
+        ("mongo", "8.0", 20106, "/data/db", 27017),
+    ],
+)
+def test_db_instance_create_run_args_env_file_and_pgdata(
+    tmp_path, monkeypatch, engine, tag, host_port, expected_target, expected_db_port
+):
+    import json
+
+    recorded: list[dict] = []
+
+    def runner(argv, **kw):
+        idx = argv.index("docker")
+        dargs = list(argv[idx + 1 :])
+        env_contents = ""
+        if "--env-file" in dargs:
+            ef = dargs[dargs.index("--env-file") + 1]
+            with open(ef, "r", encoding="utf-8") as fh:
+                env_contents = fh.read()
+        recorded.append({"dargs": dargs, "env_file": env_contents, "input_text": kw.get("input_text")})
+
+        if dargs[:2] == ["network", "inspect"]:
+            return subprocess.CompletedProcess(
+                argv, 0, json.dumps([{"Name": "app-net", "Driver": "bridge", "Containers": {}}]), ""
+            )
+        if dargs[:2] == ["image", "inspect"]:
+            # Pretend mongo needs pull while mysql/postgres are cached
+            rc = 1 if engine == "mongo" else 0
+            return subprocess.CompletedProcess(argv, rc, "[]", "")
+        if dargs[0] == "pull":
+            return subprocess.CompletedProcess(argv, 0, "Pulled", "")
+        if dargs[0] == "run":
+            return subprocess.CompletedProcess(argv, 0, "deadbeef1234567890abcdef12345678\n", "")
+        if dargs[0] == "inspect":
+            return subprocess.CompletedProcess(
+                argv,
+                0,
+                json.dumps(
+                    [
+                        {
+                            "Id": "deadbeef1234567890abcdef12345678",
+                            "State": {"Status": "running", "Running": True},
+                            "NetworkSettings": {"Networks": {"app-net": {"IPAddress": "172.30.0.5"}}},
+                        }
+                    ]
+                ),
+                "",
+            )
+        if dargs[0] == "exec":
+            return subprocess.CompletedProcess(argv, 0, '{"ok":1}\n', "")
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    cfg, fake_pw, chown_calls = _setup_db_worker_env(tmp_path, monkeypatch, runner)
+    subdir = f"{engine}-primary-a1b2c3"
+    cname = f"upanel-db-{engine}-primary-a1b2c3"
+    secret_pw = "FakeSecretPass123!"
+
+    res = _dispatch_db(
+        cfg,
+        "db.instances.create",
+        {
+            "username": "alice",
+            "engine": engine,
+            "tag": tag,
+            "image": f"{engine}:{tag}",
+            "docker_network": "app-net",
+            "hostname": "primary-db",
+            "container_name": cname,
+            "data_subdir": subdir,
+            "admin_user": "postgres" if engine == "postgres" else "root",
+            "admin_password": secret_pw,
+            "initial_db": "appdb",
+            "host_port": host_port,
+            "bind_ip": "127.0.0.1",
+            "restart_policy": "unless-stopped",
+        },
+    )
+    assert res["ok"] is True, res
+    out = res["result"]
+    assert out["status"] == "running"
+    assert out["ready"] is True
+    assert out["network_ip"] == "172.30.0.5"
+
+    # Default db_data_root resolves to <dirname(base_home)>/upanel-databases
+    expected_root = tmp_path / "upanel-databases"
+    expected_user_dir = expected_root / "alice"
+    expected_inst_dir = expected_user_dir / subdir
+    assert expected_inst_dir.is_dir()
+    assert out["data_path"] == str(expected_inst_dir)
+    assert os.stat(expected_root).st_mode & 0o777 == 0o711
+    assert os.stat(expected_user_dir).st_mode & 0o777 == 0o700
+    assert os.stat(expected_inst_dir).st_mode & 0o777 == 0o755
+    assert (str(expected_root), 0, 0) in chown_calls
+    assert (str(expected_user_dir), fake_pw.pw_uid, fake_pw.pw_gid) in chown_calls
+    assert (str(expected_inst_dir), fake_pw.pw_uid, fake_pw.pw_gid) in chown_calls
+
+    # Pre-pull check: pull only when image inspect failed
+    pulls = [c for c in recorded if c["dargs"][0] == "pull"]
+    assert len(pulls) == (1 if engine == "mongo" else 0)
+
+    # Verify docker run arguments and absence of secrets in argv
+    run_rec = next(c for c in recorded if c["dargs"][0] == "run")
+    dargs = run_rec["dargs"]
+    assert "--network" in dargs and dargs[dargs.index("--network") + 1] == "app-net"
+    assert "--hostname" in dargs and dargs[dargs.index("--hostname") + 1] == "primary-db"
+    assert "--network-alias" in dargs and dargs[dargs.index("--network-alias") + 1] == "primary-db"
+    assert "--name" in dargs and dargs[dargs.index("--name") + 1] == cname
+    assert "--env-file" in dargs
+    assert f"{expected_inst_dir}:{expected_target}" in dargs
+    assert secret_pw not in " ".join(dargs)
+    assert secret_pw in run_rec["env_file"]
+
+    if host_port is not None:
+        assert "-p" in dargs and f"127.0.0.1:{host_port}:{expected_db_port}/tcp" in dargs
+    else:
+        assert "-p" not in dargs
+
+    if engine == "postgres":
+        assert "PGDATA=/var/lib/postgresql/data/pgdata" in run_rec["env_file"]
+
+    if engine == "mongo":
+        probe = next(c for c in recorded if c["dargs"][0] == "exec")
+        assert "mongosh" in probe["dargs"]
+        assert "/dev/stdin" in probe["dargs"]
+        assert secret_pw not in " ".join(probe["dargs"])
+        assert 'db.getSiblingDB("admin").auth(' in (probe["input_text"] or "")
+
+
+def test_db_instance_failure_cleanup_symlink_and_status_batch(tmp_path, monkeypatch):
+    import json
+
+    rm_calls: list[list[str]] = []
+
+    def fail_run_runner(argv, **kw):
+        idx = argv.index("docker")
+        dargs = list(argv[idx + 1 :])
+        if dargs[:2] == ["network", "inspect"]:
+            return subprocess.CompletedProcess(
+                argv, 0, json.dumps([{"Name": "app-net", "Driver": "bridge", "Containers": {}}]), ""
+            )
+        if dargs[:2] == ["image", "inspect"]:
+            return subprocess.CompletedProcess(argv, 0, "[]", "")
+        if dargs[0] == "run":
+            return subprocess.CompletedProcess(argv, 0, "badcid123456\n", "")
+        if dargs[0] == "inspect":
+            # Container exited immediately during readiness check
+            return subprocess.CompletedProcess(
+                argv,
+                0,
+                json.dumps([{"Id": "badcid123456", "State": {"Status": "exited", "Running": False}}]),
+                "",
+            )
+        if dargs[0] == "logs":
+            return subprocess.CompletedProcess(argv, 0, "fatal startup error\n", "")
+        if dargs[0] == "rm":
+            rm_calls.append(dargs)
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    cfg, _pw, _ = _setup_db_worker_env(tmp_path, monkeypatch, fail_run_runner)
+    cfg.db_data_dir = str(tmp_path / "custom-db-root")
+
+    res = _dispatch_db(
+        cfg,
+        "db.instances.create",
+        {
+            "username": "alice",
+            "engine": "postgres",
+            "tag": "17-alpine",
+            "image": "postgres:17-alpine",
+            "docker_network": "app-net",
+            "hostname": "bad-pg",
+            "container_name": "upanel-db-postgres-bad-pg-112233",
+            "data_subdir": "postgres-bad-pg-112233",
+            "admin_user": "postgres",
+            "admin_password": "FakeDbPass123!",
+            "initial_db": "",
+            "host_port": None,
+            "bind_ip": "127.0.0.1",
+            "restart_policy": "unless-stopped",
+        },
+    )
+    assert res["ok"] is False
+    assert rm_calls and "-f" in rm_calls[0] and "-v" in rm_calls[0]
+    # Newly created instance dir must be rolled back on create failure
+    assert not (tmp_path / "custom-db-root" / "alice" / "postgres-bad-pg-112233").exists()
+
+    # Symlink rejection inside db_data_root/<user>
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    user_db_dir = tmp_path / "custom-db-root" / "alice"
+    user_db_dir.mkdir(parents=True, exist_ok=True)
+    os.symlink(str(outside), str(user_db_dir / "sym-subdir"))
+
+    r_sym = _dispatch_db(
+        cfg,
+        "db.instances.delete",
+        {
+            "username": "alice",
+            "container": "upanel-db-mysql-sym-112233",
+            "data_subdir": "sym-subdir",
+            "delete_data": True,
+        },
+    )
+    assert r_sym["ok"] is False
+    assert outside.exists()
+
+    # delete_data=False keeps directory; delete_data=True removes real directory
+    real_sub = user_db_dir / "real-subdir"
+    real_sub.mkdir()
+    (real_sub / "ibdata1").write_text("data", encoding="utf-8")
+    r_keep = _dispatch_db(
+        cfg,
+        "db.instances.delete",
+        {
+            "username": "alice",
+            "container": "upanel-db-mysql-real-112233",
+            "data_subdir": "real-subdir",
+            "delete_data": False,
+        },
+    )
+    assert r_keep["ok"] is True
+    assert real_sub.exists()
+
+    r_del = _dispatch_db(
+        cfg,
+        "db.instances.delete",
+        {
+            "username": "alice",
+            "container": "upanel-db-mysql-real-112233",
+            "data_subdir": "real-subdir",
+            "delete_data": True,
+        },
+    )
+    assert r_del["ok"] is True
+    assert not real_sub.exists()
+
+    # status_batch handles partial docker inspect exit code 1 cleanly
+    def batch_runner(argv, **kw):
+        idx = argv.index("docker")
+        dargs = list(argv[idx + 1 :])
+        if dargs[0] == "inspect":
+            payload = [
+                {
+                    "Id": "cid-present-001",
+                    "Name": "/db-alive",
+                    "State": {"Status": "running", "Running": True},
+                    "NetworkSettings": {"Networks": {"app-net": {"IPAddress": "172.30.0.8"}}},
+                }
+            ]
+            return subprocess.CompletedProcess(
+                argv, 1, json.dumps(payload), "Error: No such object: db-gone"
+            )
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    cfg_batch, _pw, _ = _setup_db_worker_env(tmp_path, monkeypatch, batch_runner)
+    r_batch = _dispatch_db(
+        cfg_batch,
+        "db.instances.status_batch",
+        {"username": "alice", "containers": ["db-alive", "db-gone"]},
+    )
+    assert r_batch["ok"] is True, r_batch
+    statuses = r_batch["result"]["statuses"]
+    assert statuses["db-alive"]["status"] == "running"
+    assert statuses["db-alive"]["network_ip"] == "172.30.0.8"
+    assert statuses["db-gone"]["status"] == "missing"
+
+    # cleanup_user_db_data removes <db_data_root>/alice
+    cfg_batch.db_data_dir = str(tmp_path / "custom-db-root")
+    r_clean = _dispatch_db(cfg_batch, "db.user.cleanup_data", {"username": "alice"})
+    assert r_clean["ok"] is True
+    assert not user_db_dir.exists()
+
+
+def test_db_inspect_filters_secret_env_and_action_logs(tmp_path, monkeypatch):
+    import json
+
+    def runner(argv, **kw):
+        idx = argv.index("docker")
+        dargs = list(argv[idx + 1 :])
+        if dargs[0] == "inspect":
+            return subprocess.CompletedProcess(
+                argv,
+                0,
+                json.dumps(
+                    [
+                        {
+                            "Id": "cid-1",
+                            "Name": "/upanel-db-mysql-demo-123456",
+                            "Created": "2026-12-20T00:00:00Z",
+                            "State": {"Status": "running", "Running": True, "Pid": 555, "ExitCode": 0},
+                            "HostConfig": {"RestartPolicy": {"Name": "unless-stopped"}},
+                            "Config": {
+                                "Image": "mysql:8.4",
+                                "Entrypoint": [],
+                                "Cmd": ["mysqld"],
+                                "WorkingDir": "/",
+                                "Env": [
+                                    "PATH=/usr/bin",
+                                    "MYSQL_ROOT_PASSWORD=TopSecretValue!",
+                                    "POSTGRES_PASSWORD=AnotherSecret!",
+                                ],
+                            },
+                            "Mounts": [],
+                            "NetworkSettings": {"Networks": {"app-net": {"IPAddress": "172.30.0.9", "Gateway": "172.30.0.1"}}},
+                        }
+                    ]
+                ),
+                "",
+            )
+        if dargs[0] == "logs":
+            return subprocess.CompletedProcess(argv, 0, "ready for connections\n", "")
+        return subprocess.CompletedProcess(argv, 0, "ok\n", "")
+
+    cfg, _pw, _ = _setup_db_worker_env(tmp_path, monkeypatch, runner)
+    r_act = _dispatch_db(
+        cfg, "db.instances.action", {"username": "alice", "container": "upanel-db-mysql-demo-123456", "op": "restart"}
+    )
+    assert r_act["ok"] is True
+
+    r_logs = _dispatch_db(
+        cfg, "db.instances.logs", {"username": "alice", "container": "upanel-db-mysql-demo-123456", "tail": 100}
+    )
+    assert r_logs["ok"] is True and "ready for connections" in r_logs["result"]["logs"]
+
+    r_insp = _dispatch_db(
+        cfg, "db.instances.inspect", {"username": "alice", "container": "upanel-db-mysql-demo-123456"}
+    )
+    assert r_insp["ok"] is True
+    joined_env = "\n".join(r_insp["result"].get("env", []))
+    assert "TopSecretValue!" not in joined_env
+    assert "AnotherSecret!" not in joined_env
+
+
+def test_db_mysql_in_db_cli_operations(tmp_path, monkeypatch):
+    exec_calls: list[dict] = []
+
+    def runner(argv, **kw):
+        idx = argv.index("docker")
+        dargs = list(argv[idx + 1 :])
+        env_contents = ""
+        if "--env-file" in dargs:
+            with open(dargs[dargs.index("--env-file") + 1], "r", encoding="utf-8") as fh:
+                env_contents = fh.read()
+        sql = kw.get("input_text") or ""
+        exec_calls.append({"dargs": dargs, "env_file": env_contents, "sql": sql})
+
+        if "SCHEMATA" in sql:
+            return subprocess.CompletedProcess(
+                argv, 0, "mysql\tutf8mb4\tutf8mb4_0900_ai_ci\nappdb\tutf8mb4\tutf8mb4_unicode_ci\n", ""
+            )
+        if "FROM mysql.user" in sql and "localhost" in sql:
+            return subprocess.CompletedProcess(
+                argv, 0, "localhost\n" if "Host" in sql and "COUNT" not in sql.upper() else "1\n", ""
+            )
+        if "FROM mysql.user" in sql and "SHOW GRANTS" not in sql:
+            return subprocess.CompletedProcess(
+                argv, 0, "root\t%\tcaching_sha2_password\nroot\tlocalhost\tcaching_sha2_password\nappuser\t%\tcaching_sha2_password\n", ""
+            )
+        if "FROM mysql.db" in sql:
+            return subprocess.CompletedProcess(argv, 0, "appuser\t%\tappdb\tY\tY\tN\n", "")
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    cfg, _pw, _ = _setup_db_worker_env(tmp_path, monkeypatch, runner)
+    base = {
+        "username": "alice",
+        "container": "upanel-db-mysql-demo-123456",
+        "engine": "mysql",
+        "admin_user": "root",
+        "admin_password": "FakeAdminPw123!",
+    }
+
+    dbs = _dispatch_db(cfg, "db.databases.list", base)
+    assert dbs["ok"] is True
+    assert any(d["name"] == "appdb" and not d["system"] for d in dbs["result"]["databases"])
+
+    assert _dispatch_db(
+        cfg, "db.databases.create", {**base, "database": "orders", "charset": "utf8mb4", "collation": "utf8mb4_unicode_ci"}
+    )["ok"] is True
+    assert "CREATE DATABASE `orders`" in exec_calls[-1]["sql"]
+
+    assert _dispatch_db(cfg, "db.databases.delete", {**base, "database": "orders"})["ok"] is True
+    assert "DROP DATABASE `orders`" in exec_calls[-1]["sql"]
+
+    users = _dispatch_db(cfg, "db.users.list", base)
+    assert users["ok"] is True
+    assert any(u["user"] == "appuser" for u in users["result"]["users"])
+
+    new_pw = "FakeUserPw999!"
+    assert _dispatch_db(
+        cfg,
+        "db.users.create",
+        {**base, "db_user": "appuser", "db_password": new_pw, "host": "%", "database": "appdb", "privileges": "read_write"},
+    )["ok"] is True
+    assert "FakeAdminPw123!" not in " ".join(exec_calls[-1]["dargs"])
+    assert new_pw not in " ".join(exec_calls[-1]["dargs"])
+    assert "MYSQL_PWD=FakeAdminPw123!" in exec_calls[-1]["env_file"]
+    assert "CREATE USER 'appuser'@'%'" in exec_calls[-1]["sql"]
+
+    # Grant wildcard *.*
+    assert _dispatch_db(
+        cfg,
+        "db.users.grant",
+        {**base, "db_user": "appuser", "host": "%", "database": "*", "privileges": "read", "op": "grant"},
+    )["ok"] is True
+    assert "ON *.*" in exec_calls[-1]["sql"]
+
+    # Reset root@% password also updates root@localhost when present
+    exec_calls.clear()
+    assert _dispatch_db(
+        cfg,
+        "db.users.reset_password",
+        {**base, "db_user": "root", "host": "%", "new_password": "NewRootPw123!"},
+    )["ok"] is True
+    combined_sql = "\n".join(c["sql"] for c in exec_calls)
+    assert "ALTER USER 'root'@'%'" in combined_sql
+    assert "'root'@'localhost'" in combined_sql
+    assert "NewRootPw123!" not in " ".join(exec_calls[-1]["dargs"])
+
+    assert _dispatch_db(
+        cfg, "db.users.delete", {**base, "db_user": "appuser", "host": "%"}
+    )["ok"] is True
+
+
+def test_db_postgres_in_db_cli_operations(tmp_path, monkeypatch):
+    exec_calls: list[dict] = []
+
+    def runner(argv, **kw):
+        idx = argv.index("docker")
+        dargs = list(argv[idx + 1 :])
+        env_contents = ""
+        if "--env-file" in dargs:
+            with open(dargs[dargs.index("--env-file") + 1], "r", encoding="utf-8") as fh:
+                env_contents = fh.read()
+        sql = kw.get("input_text") or ""
+        exec_calls.append({"dargs": dargs, "env_file": env_contents, "sql": sql})
+
+        if "pg_database" in sql and "pg_database_size" in sql:
+            return subprocess.CompletedProcess(
+                argv, 0, "postgres\tpostgres\tUTF8\t8192\nappdb\tpostgres\tUTF8\t16384\n", ""
+            )
+        if "pg_database" in sql and "aclexplode" not in sql:
+            return subprocess.CompletedProcess(argv, 0, "postgres\nappdb\nanalytics\n", "" )
+        if "aclexplode" in sql:
+            return subprocess.CompletedProcess(argv, 0, "appdb\tappuser\tCTc\n", "")
+        if "pg_roles" in sql:
+            return subprocess.CompletedProcess(
+                argv, 0, "postgres\tt\tt\tt\tt\nappuser\tf\tf\tf\tt\n", ""
+            )
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    cfg, _pw, _ = _setup_db_worker_env(tmp_path, monkeypatch, runner)
+    base = {
+        "username": "alice",
+        "container": "upanel-db-postgres-demo-123456",
+        "engine": "postgres",
+        "admin_user": "postgres",
+        "admin_password": "FakePgAdmin123!",
+    }
+
+    # Create DB must REVOKE ALL FROM PUBLIC
+    assert _dispatch_db(cfg, "db.databases.create", {**base, "database": "appdb"})["ok"] is True
+    combined_create = "\n".join(c["sql"] for c in exec_calls)
+    assert 'CREATE DATABASE "appdb"' in combined_create
+    assert 'REVOKE ALL ON DATABASE "appdb" FROM PUBLIC' in combined_create
+
+    # Create user with dollar-sign-laden password uses non-colliding dollar quote & keeps password out of argv
+    exec_calls.clear()
+    tricky_pw = "abc$up_123456$xyz'\"\\"
+    assert _dispatch_db(
+        cfg,
+        "db.users.create",
+        {**base, "db_user": "appuser", "db_password": tricky_pw, "database": "appdb", "privileges": "read_write"},
+    )["ok"] is True
+    assert tricky_pw not in " ".join(exec_calls[0]["dargs"])
+    assert "PGPASSWORD=FakePgAdmin123!" in exec_calls[0]["env_file"]
+    assert tricky_pw in exec_calls[0]["sql"]
+
+    # Grant rejects '*' on PostgreSQL
+    assert _dispatch_db(
+        cfg, "db.users.grant", {**base, "db_user": "appuser", "database": "*", "privileges": "read", "op": "grant"}
+    )["ok"] is False
+
+    # Delete user runs REASSIGN/DROP OWNED across ALL non-template DBs
+    exec_calls.clear()
+    assert _dispatch_db(cfg, "db.users.delete", {**base, "db_user": "appuser"})["ok"] is True
+    targeted_dbs = [c["dargs"][c["dargs"].index("-d") + 1] for c in exec_calls if "-d" in c["dargs"]]
+    assert {"postgres", "appdb", "analytics"}.issubset(set(targeted_dbs))
+    all_sql = "\n".join(c["sql"] for c in exec_calls)
+    assert 'REASSIGN OWNED BY "appuser" TO "postgres"' in all_sql
+    assert 'DROP OWNED BY "appuser"' in all_sql
+    assert 'DROP ROLE "appuser"' in all_sql
+
+
+def test_db_mongo_in_db_cli_operations(tmp_path, monkeypatch):
+    import json
+
+    exec_calls: list[dict] = []
+
+    def runner(argv, **kw):
+        idx = argv.index("docker")
+        dargs = list(argv[idx + 1 :])
+        env_contents = ""
+        if "--env-file" in dargs:
+            with open(dargs[dargs.index("--env-file") + 1], "r", encoding="utf-8") as fh:
+                env_contents = fh.read()
+        script = kw.get("input_text") or ""
+        exec_calls.append({"dargs": dargs, "env_file": env_contents, "script": script})
+
+        if "listDatabases" in script and "getUsers" not in script:
+            return subprocess.CompletedProcess(
+                argv, 0, json.dumps([{"name": "admin", "sizeOnDisk": 4096}, {"name": "shop", "sizeOnDisk": 8192}]) + "\n", ""
+            )
+        if "getUsers" in script:
+            return subprocess.CompletedProcess(
+                argv,
+                0,
+                json.dumps([{"user": "root", "auth_db": "admin", "db": "admin", "roles": [{"role": "root", "db": "admin"}], "system": True}]) + "\n",
+                "",
+            )
+        return subprocess.CompletedProcess(argv, 0, json.dumps({"ok": 1}) + "\n", "")
+
+    cfg, _pw, _ = _setup_db_worker_env(tmp_path, monkeypatch, runner)
+    base = {
+        "username": "alice",
+        "container": "upanel-db-mongo-demo-123456",
+        "engine": "mongo",
+        "admin_user": "root",
+        "admin_password": "FakeMongoAdmin123!",
+    }
+
+    dbs = _dispatch_db(cfg, "db.databases.list", base)
+    assert dbs["ok"] is True
+    assert any(d["name"] == "shop" and not d["system"] for d in dbs["result"]["databases"])
+    call0 = exec_calls[-1]
+    assert "mongosh" in call0["dargs"] and "/dev/stdin" in call0["dargs"]
+    assert "FakeMongoAdmin123!" not in " ".join(call0["dargs"])
+    assert "UPANEL_ROOT_PWD=FakeMongoAdmin123!" in call0["env_file"]
+    assert 'db.getSiblingDB("admin").auth(' in call0["script"]
+
+    # Create user + wildcard grant
+    assert _dispatch_db(
+        cfg,
+        "db.users.create",
+        {**base, "db_user": "reporter", "db_password": "FakeReportPw123!", "auth_db": "admin", "database": "*", "privileges": "read"},
+    )["ok"] is True
+    assert "FakeReportPw123!" not in " ".join(exec_calls[-1]["dargs"])
+    assert "UPANEL_TARGET_PWD=FakeReportPw123!" in exec_calls[-1]["env_file"]
+
+    assert _dispatch_db(
+        cfg,
+        "db.users.grant",
+        {**base, "db_user": "reporter", "auth_db": "admin", "database": "*", "privileges": "read_write", "op": "grant"},
+    )["ok"] is True
+
+    assert _dispatch_db(
+        cfg,
+        "db.users.reset_password",
+        {**base, "db_user": "root", "auth_db": "admin", "new_password": "FakeNewMongoRoot123!"},
+    )["ok"] is True
+    assert "FakeNewMongoRoot123!" not in " ".join(exec_calls[-1]["dargs"])
+    assert "UPANEL_NEW_PWD=FakeNewMongoRoot123!" in exec_calls[-1]["env_file"]

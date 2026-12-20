@@ -58,3 +58,49 @@ def test_dispatch_rejects_bad_token_and_unknown_action(tmp_path):
     )
     assert not r_unknown["ok"] and r_unknown["error"] == "Unknown action"
     assert "shell.exec" not in ALLOWED_ACTIONS
+
+
+DB_PROTOCOL_ACTIONS = (
+    "db.instances.status_batch",
+    "db.instances.create",
+    "db.instances.action",
+    "db.instances.delete",
+    "db.instances.logs",
+    "db.instances.inspect",
+    "db.databases.list",
+    "db.databases.create",
+    "db.databases.delete",
+    "db.users.list",
+    "db.users.create",
+    "db.users.delete",
+    "db.users.grant",
+    "db.users.reset_password",
+    "db.user.cleanup_data",
+)
+
+
+def test_db_actions_in_allowlist():
+    for action in DB_PROTOCOL_ACTIONS:
+        assert action in ALLOWED_ACTIONS
+
+
+@pytest.mark.parametrize("action", DB_PROTOCOL_ACTIONS)
+def test_dispatch_routes_db_actions(tmp_path, action):
+    cfg = WorkerConfig(
+        socket_path=str(tmp_path / "w.sock"),
+        worker_token="super-secret-worker-token",
+    )
+    resp = dispatch_request(
+        cfg,
+        {
+            "id": f"req-{action}",
+            "token": "super-secret-worker-token",
+            "action": action,
+            "params": {"username": "root"},
+        },
+    )
+    # Must be routed past the allowlist & dispatch_request switch (not "Unknown action"),
+    # and rejected safely by validation rather than executing anything as root.
+    assert resp["ok"] is False
+    assert resp["error"] not in ("Unknown action", "Unauthorized", "params must be an object")
+    assert resp["error"]

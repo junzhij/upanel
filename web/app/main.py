@@ -20,8 +20,10 @@ from web.app.routers import (
     agy_ops,
     auth,
     docker_ops,
+    files,
     jobs,
     metrics,
+    node_ops,
     routes,
     ssh_keys,
     systemd_ops,
@@ -75,6 +77,10 @@ def create_app(
     app.include_router(terminal.router)
     app.include_router(systemd_ops.user_router)
     app.include_router(systemd_ops.admin_router)
+    app.include_router(node_ops.user_router)
+    app.include_router(node_ops.admin_router)
+    app.include_router(files.user_router)
+    app.include_router(files.admin_router)
 
     if os.path.isdir(STATIC_DIR):
         app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")

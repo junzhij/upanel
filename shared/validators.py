@@ -131,6 +131,14 @@ SCREEN_SESSION_ID_RE = re.compile(r"^(?:[0-9]{1,9}\.)?[A-Za-z0-9][A-Za-z0-9._-]{
 SYSTEMD_UNIT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.@:-]{0,127}$")
 JOURNAL_SINCE_RE = re.compile(r"^[A-Za-z0-9 :._+-]{1,64}$")
 MAX_UNIT_FILE_BYTES = 65_536
+NODE_VERSION_RE = re.compile(r"^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$")
+NODE_APP_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
+ALLOWED_NODE_PM = frozenset({"npm", "pnpm", "yarn", "none"})
+ALLOWED_NODE_APP_OPS = frozenset({"start", "stop", "restart", "enable", "disable"})
+ALLOWED_FILE_SCOPES = frozenset({"user", "system"})
+ALLOWED_ARCHIVE_FORMATS = frozenset({"zip", "tar.gz"})
+CHMOD_MODE_RE = re.compile(r"^0?[0-7]{3,4}$")
+MAX_TEXT_EDIT_BYTES = 2_097_152  # 2 MiB
 
 
 class ValidationError(ValueError):
@@ -830,3 +838,104 @@ def validate_journal_priority(value: Any) -> str:
     if cleaned not in ALLOWED_JOURNAL_PRIORITIES:
         raise ValidationError("Invalid journal priority level")
     return cleaned
+
+
+def validate_node_version(value: Any, *, allow_system: bool = True) -> str:
+    if not isinstance(value, str):
+        raise ValidationError("Node version must be a string")
+    cleaned = value.strip()
+    if allow_system and cleaned.lower() in ("", "system"):
+        return "system"
+    if cleaned.startswith("v") or cleaned.startswith("V"):
+        cleaned = cleaned[1:]
+    if not NODE_VERSION_RE.fullmatch(cleaned):
+        raise ValidationError("Node 版本号格式无效（示例：22.14.0 或 system）")
+    return cleaned
+
+
+def parse_node_version_key(version: str) -> tuple[int, int, int]:
+    cleaned = version.lstrip("vV")
+    parts = cleaned.split(".")
+    if len(parts) != 3 or not all(p.isdigit() for p in parts):
+        return (0, 0, 0)
+    return (int(parts[0]), int(parts[1]), int(parts[2]))
+
+
+def validate_node_app_name(value: Any) -> str:
+    if not isinstance(value, str):
+        raise ValidationError("Node app name must be a string")
+    cleaned = value.strip().lower()
+    if not NODE_APP_NAME_RE.fullmatch(cleaned):
+        raise ValidationError("应用名称需为 1-48 位小写字母、数字、'_' 或 '-'，且以字母或数字开头")
+    return cleaned
+
+
+def validate_node_pm(value: Any) -> str:
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return "npm"
+    if not isinstance(value, str) or value.strip().lower() not in ALLOWED_NODE_PM:
+        raise ValidationError("包管理器仅支持 npm、pnpm、yarn 或 none")
+    return value.strip().lower()
+
+
+def validate_node_app_op(value: Any) -> str:
+    if not isinstance(value, str) or value.strip() not in ALLOWED_NODE_APP_OPS:
+        raise ValidationError(f"不支持的 Node 应用操作：{value!r}")
+    return value.strip()
+
+
+def validate_node_cmd(value: Any, *, required: bool = False, label: str = "命令") -> str:
+    if value is None:
+        cleaned = ""
+    elif isinstance(value, str):
+        cleaned = value.strip()
+    else:
+        raise ValidationError(f"{label}必须是字符串")
+    if required and not cleaned:
+        raise ValidationError(f"{label}不能为空")
+    if len(cleaned) > 2048:
+        raise ValidationError(f"{label}过长（上限 2048 字符）")
+    if any(ch in cleaned for ch in ("\x00", "\r", "\n")):
+        raise ValidationError(f"{label}必须为单行且不能包含非法控制字符")
+    return cleaned
+
+
+def validate_file_scope(value: Any) -> str:
+    if not isinstance(value, str) or value.strip() not in ALLOWED_FILE_SCOPES:
+        raise ValidationError("文件管理作用域仅支持 user 或 system")
+    return value.strip()
+
+
+def validate_file_entry_name(value: Any) -> str:
+    if not isinstance(value, str):
+        raise ValidationError("名称必须是字符串")
+    cleaned = value.strip()
+    if (
+        not cleaned
+        or cleaned in (".", "..")
+        or "/" in cleaned
+        or "\\" in cleaned
+        or len(cleaned) > 255
+        or any(ord(ch) < 32 for ch in cleaned)
+    ):
+        raise ValidationError("文件或目录名称无效（不可包含 /、.. 或控制字符）")
+    return cleaned
+
+
+def validate_chmod_mode(value: Any) -> int:
+    if isinstance(value, int) and not isinstance(value, bool):
+        if 0 <= value <= 0o7777:
+            return value
+        raise ValidationError("权限数值超出范围")
+    if not isinstance(value, str) or not CHMOD_MODE_RE.fullmatch(value.strip()):
+        raise ValidationError("权限格式无效（请输入 3~4 位八进制，如 755 或 0644）")
+    mode = int(value.strip(), 8)
+    if not (0 <= mode <= 0o7777):
+        raise ValidationError("权限数值超出范围")
+    return mode
+
+
+def validate_archive_format(value: Any) -> str:
+    if not isinstance(value, str) or value.strip().lower() not in ALLOWED_ARCHIVE_FORMATS:
+        raise ValidationError("压缩格式仅支持 zip 或 tar.gz")
+    return value.strip().lower()

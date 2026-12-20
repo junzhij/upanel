@@ -6,6 +6,8 @@ from shared.validators import (
     is_subdomain_or_equal,
     parse_agy_version_key,
     validate_agy_version,
+    validate_archive_format,
+    validate_chmod_mode,
     validate_client_max_body,
     validate_container_env,
     validate_container_ports,
@@ -13,9 +15,17 @@ from shared.validators import (
     validate_docker_image_ref,
     validate_docker_name,
     validate_domain,
+    validate_file_entry_name,
+    validate_file_scope,
     validate_home_dir,
     validate_ip_addr,
     validate_json_object,
+    validate_node_app_name,
+    validate_node_app_op,
+    validate_node_cmd,
+    validate_node_pm,
+    validate_node_version,
+    parse_node_version_key,
     validate_password,
     validate_pem_bundle,
     validate_port,
@@ -311,3 +321,48 @@ def test_systemd_and_journal_validators():
     assert validate_journal_priority("err") == "err"
     with pytest.raises(ValidationError):
         validate_journal_priority("fatal")
+
+
+def test_node_and_file_validators():
+    assert validate_node_version("system") == "system"
+    assert validate_node_version("v22.14.0") == "22.14.0"
+    with pytest.raises(ValidationError):
+        validate_node_version("system", allow_system=False)
+    for bad in ["22", "v22.x.0", "../22.0.0", "22.14.0;id"]:
+        with pytest.raises(ValidationError):
+            validate_node_version(bad)
+    assert parse_node_version_key("22.14.0") > parse_node_version_key("20.19.2")
+
+    assert validate_node_app_name("My-Web_01") == "my-web_01"
+    for bad in ["", "-bad", "a/b", "my app", "x" * 50]:
+        with pytest.raises(ValidationError):
+            validate_node_app_name(bad)
+
+    assert validate_node_pm("pnpm") == "pnpm"
+    with pytest.raises(ValidationError):
+        validate_node_pm("bun")
+    assert validate_node_app_op("restart") == "restart"
+    with pytest.raises(ValidationError):
+        validate_node_app_op("kill")
+    assert validate_node_cmd("npm run start", required=True) == "npm run start"
+    with pytest.raises(ValidationError):
+        validate_node_cmd("", required=True)
+    with pytest.raises(ValidationError):
+        validate_node_cmd("echo 1\necho 2")
+
+    assert validate_file_scope("user") == "user"
+    assert validate_file_scope("system") == "system"
+    with pytest.raises(ValidationError):
+        validate_file_scope("root")
+    assert validate_file_entry_name("index.js") == "index.js"
+    for bad in ["", ".", "..", "a/b", "a\\b", "bad\x00name"]:
+        with pytest.raises(ValidationError):
+            validate_file_entry_name(bad)
+    assert validate_chmod_mode("0755") == 0o755
+    assert validate_chmod_mode("644") == 0o644
+    with pytest.raises(ValidationError):
+        validate_chmod_mode("999")
+    assert validate_archive_format("zip") == "zip"
+    assert validate_archive_format("tar.gz") == "tar.gz"
+    with pytest.raises(ValidationError):
+        validate_archive_format("rar")

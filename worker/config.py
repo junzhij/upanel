@@ -78,6 +78,8 @@ class WorkerConfig:
     certbot_webroot: str = "/var/www/certbot"
     agy_seed_bin: str = "/opt/upanel/assets/agy"
     agy_versions_dir: str = ""
+    node_versions_dir: str = ""
+    node_dist_base_url: str = "https://nodejs.org/dist"
     agy_manifest_base_url: str = (
         "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app"
     )
@@ -119,6 +121,10 @@ class WorkerConfig:
             certbot_webroot=os.environ.get("UPANEL_CERTBOT_WEBROOT", "/var/www/certbot"),
             agy_seed_bin=os.environ.get("UPANEL_AGY_SEED_BIN", "/opt/upanel/assets/agy"),
             agy_versions_dir=os.environ.get("UPANEL_AGY_VERSIONS_DIR", ""),
+            node_versions_dir=os.environ.get("UPANEL_NODE_VERSIONS_DIR", ""),
+            node_dist_base_url=os.environ.get(
+                "UPANEL_NODE_DIST_URL", "https://nodejs.org/dist"
+            ),
             agy_manifest_base_url=os.environ.get(
                 "UPANEL_AGY_MANIFEST_URL",
                 "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app",

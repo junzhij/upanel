@@ -26,8 +26,10 @@ from worker.config import WorkerConfig
 from worker import (
     handlers_agy,
     handlers_docker,
+    handlers_files,
     handlers_metrics,
     handlers_nginx,
+    handlers_node,
     handlers_screen,
     handlers_ssh,
     handlers_systemd,
@@ -366,6 +368,197 @@ def dispatch_request(cfg: WorkerConfig, req: dict[str, Any]) -> dict[str, Any]:
                 cfg,
                 username=params.get("username"),
                 enabled=bool(params.get("enabled", True)),
+            )
+        elif action == "node.versions.list":
+            result = handlers_node.node_versions_list(
+                cfg,
+                check_upstream=bool(params.get("check_upstream", False)),
+                force_check=bool(params.get("force_check", False)),
+            )
+        elif action == "node.versions.install":
+            result = handlers_node.node_versions_install(cfg, params.get("version"))
+        elif action == "node.versions.remove":
+            result = handlers_node.node_versions_remove(cfg, params.get("version"))
+        elif action == "node.user.status":
+            result = handlers_node.node_user_status(cfg, params.get("username"))
+        elif action == "node.user.set_default":
+            result = handlers_node.node_user_set_default(
+                cfg, params.get("username"), params.get("version")
+            )
+        elif action == "node.inspect_dir":
+            result = handlers_node.node_inspect_dir(
+                cfg, params.get("username"), params.get("cwd")
+            )
+        elif action == "node.app.sync":
+            result = handlers_node.node_app_sync(cfg, params)
+        elif action == "node.app.status_batch":
+            result = handlers_node.node_app_status_batch(
+                cfg, params.get("username"), params.get("unit_names")
+            )
+        elif action == "node.app.action":
+            result = handlers_node.node_app_action(
+                cfg, params.get("username"), params.get("unit_name"), params.get("op")
+            )
+        elif action == "node.app.logs":
+            result = handlers_node.node_app_logs(
+                cfg,
+                params.get("username"),
+                params.get("unit_name"),
+                lines=params.get("lines", 200),
+                since=params.get("since", ""),
+                priority=params.get("priority", ""),
+            )
+        elif action == "node.app.run_cmd":
+            result = handlers_node.node_app_run_cmd(
+                cfg,
+                username=params.get("username"),
+                cwd=params.get("cwd"),
+                node_version=params.get("node_version", "system"),
+                command=params.get("command"),
+                env=params.get("env"),
+            )
+        elif action == "node.app.delete":
+            result = handlers_node.node_app_delete(
+                cfg, params.get("username"), params.get("unit_name")
+            )
+        elif action == "files.list":
+            result = handlers_files.files_list(
+                cfg,
+                scope=params.get("scope", "user"),
+                username=params.get("username"),
+                path=params.get("path", ""),
+                show_hidden=bool(params.get("show_hidden", True)),
+            )
+        elif action == "files.search":
+            result = handlers_files.files_search(
+                cfg,
+                scope=params.get("scope", "user"),
+                username=params.get("username"),
+                path=params.get("path", ""),
+                query=params.get("query"),
+                max_results=params.get("max_results", 120),
+            )
+        elif action == "files.stat":
+            result = handlers_files.files_stat(
+                cfg,
+                scope=params.get("scope", "user"),
+                username=params.get("username"),
+                path=params.get("path"),
+            )
+        elif action == "files.read":
+            result = handlers_files.files_read(
+                cfg,
+                scope=params.get("scope", "user"),
+                username=params.get("username"),
+                path=params.get("path"),
+            )
+        elif action == "files.write":
+            result = handlers_files.files_write(
+                cfg,
+                scope=params.get("scope", "user"),
+                username=params.get("username"),
+                path=params.get("path"),
+                content=params.get("content"),
+            )
+        elif action == "files.mkdir":
+            result = handlers_files.files_mkdir(
+                cfg,
+                scope=params.get("scope", "user"),
+                username=params.get("username"),
+                parent_path=params.get("parent_path", ""),
+                name=params.get("name"),
+            )
+        elif action == "files.touch":
+            result = handlers_files.files_touch(
+                cfg,
+                scope=params.get("scope", "user"),
+                username=params.get("username"),
+                parent_path=params.get("parent_path", ""),
+                name=params.get("name"),
+                content=params.get("content", ""),
+            )
+        elif action == "files.rename":
+            result = handlers_files.files_rename(
+                cfg,
+                scope=params.get("scope", "user"),
+                username=params.get("username"),
+                src_path=params.get("src_path"),
+                dst_path=params.get("dst_path"),
+                overwrite=bool(params.get("overwrite", False)),
+            )
+        elif action == "files.copy":
+            result = handlers_files.files_copy(
+                cfg,
+                scope=params.get("scope", "user"),
+                username=params.get("username"),
+                src_path=params.get("src_path"),
+                dst_path=params.get("dst_path"),
+            )
+        elif action == "files.delete":
+            result = handlers_files.files_delete(
+                cfg,
+                scope=params.get("scope", "user"),
+                username=params.get("username"),
+                paths=params.get("paths"),
+            )
+        elif action == "files.chmod":
+            result = handlers_files.files_chmod(
+                cfg,
+                scope=params.get("scope", "user"),
+                username=params.get("username"),
+                path=params.get("path"),
+                mode=params.get("mode"),
+                recursive=bool(params.get("recursive", False)),
+            )
+        elif action == "files.compress":
+            result = handlers_files.files_compress(
+                cfg,
+                scope=params.get("scope", "user"),
+                username=params.get("username"),
+                paths=params.get("paths"),
+                dest_dir=params.get("dest_dir", ""),
+                archive_name=params.get("archive_name"),
+                fmt=params.get("fmt", "zip"),
+            )
+        elif action == "files.extract":
+            result = handlers_files.files_extract(
+                cfg,
+                scope=params.get("scope", "user"),
+                username=params.get("username"),
+                archive_path=params.get("archive_path"),
+                dest_dir=params.get("dest_dir", ""),
+            )
+        elif action == "files.upload_begin":
+            result = handlers_files.files_upload_begin(
+                cfg,
+                scope=params.get("scope", "user"),
+                username=params.get("username"),
+                dir_path=params.get("dir_path", ""),
+                filename=params.get("filename"),
+                overwrite=bool(params.get("overwrite", True)),
+            )
+        elif action == "files.upload_chunk":
+            result = handlers_files.files_upload_chunk(
+                cfg,
+                upload_id=params.get("upload_id"),
+                data_b64=params.get("data_b64"),
+            )
+        elif action == "files.upload_finish":
+            result = handlers_files.files_upload_finish(
+                cfg, upload_id=params.get("upload_id")
+            )
+        elif action == "files.upload_abort":
+            result = handlers_files.files_upload_abort(
+                cfg, upload_id=params.get("upload_id")
+            )
+        elif action == "files.read_chunk":
+            result = handlers_files.files_read_chunk(
+                cfg,
+                scope=params.get("scope", "user"),
+                username=params.get("username"),
+                path=params.get("path"),
+                offset=params.get("offset", 0),
+                length=params.get("length", 524288),
             )
         else:
             return {"id": req_id, "ok": False, "result": None, "error": "Unknown action"}

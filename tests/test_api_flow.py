@@ -562,6 +562,144 @@ class MockWorker:
             return {"deleted": True, "scope": sc, "unit": p["unit"]}
         if action == "systemd.linger":
             return {"username": p["username"], "enabled": bool(p["enabled"]), "linger": bool(p["enabled"]), "bus_active": True}
+        if action == "node.versions.list":
+            vers = list(getattr(self, "node_vers", ["22.14.0"]))
+            return {
+                "arch": "arm64",
+                "versions_dir": "/mnt/data/upanel-node-versions",
+                "system_node": {"installed": True, "version": "20.19.2", "npm_version": "9.2.0", "bin_dir": "/usr/bin", "path": "/usr/bin/node"},
+                "installed": [{"version": v, "bin_dir": f"/mnt/data/upanel-node-versions/{v}/bin", "node_path": f"/mnt/data/upanel-node-versions/{v}/bin/node", "has_npm": True, "installed_at": "2026-12-20T00:00:00+00:00"} for v in vers],
+                "upstream": {"ok": True, "arch": "arm64", "releases": [{"version": "22.14.0", "major": 22, "lts": "Jod", "installed": "22.14.0" in vers}], "error": ""},
+            }
+        if action == "node.versions.install":
+            vers = getattr(self, "node_vers", None)
+            if vers is None:
+                vers = ["22.14.0"]
+                self.node_vers = vers
+            if p["version"] not in vers:
+                vers.append(p["version"])
+            return {"installed": True, "version": p["version"], "log": f"Installed Node v{p['version']}"}
+        if action == "node.versions.remove":
+            self.node_vers = [v for v in getattr(self, "node_vers", ["22.14.0"]) if v != p["version"]]
+            return {"removed": True, "version": p["version"], "installed": []}
+        if action == "node.user.status":
+            uname = p["username"]
+            defv = getattr(self, "node_user_def", {}).get(uname, "system")
+            vers = list(getattr(self, "node_vers", ["22.14.0"]))
+            return {
+                "username": uname,
+                "home_dir": f"/mnt/data/home/{uname}",
+                "default_version": defv,
+                "effective_version": "20.19.2" if defv == "system" else defv,
+                "effective_bin_dir": "/usr/bin",
+                "system_node": {"installed": True, "version": "20.19.2", "npm_version": "9.2.0", "bin_dir": "/usr/bin", "path": "/usr/bin/node"},
+                "installed_versions": [{"version": v, "bin_dir": f"/mnt/data/upanel-node-versions/{v}/bin"} for v in vers],
+            }
+        if action == "node.user.set_default":
+            d = getattr(self, "node_user_def", None)
+            if d is None:
+                d = {}
+                self.node_user_def = d
+            d[p["username"]] = p["version"]
+            return self.call("node.user.status", {"username": p["username"]})
+        if action == "node.inspect_dir":
+            return {
+                "cwd": p["cwd"] or f"/mnt/data/home/{p['username']}",
+                "exists": True,
+                "has_package_json": True,
+                "package_name": "demo-api",
+                "scripts": {"start": "node server.js", "build": "npm run compile"},
+                "detected_pm": "npm",
+                "suggested_name": "demo-api",
+                "suggested_start_cmd": "npm run start",
+                "suggested_build_cmd": "npm run build",
+            }
+        if action == "node.app.sync":
+            unit = f"upanel-node-{p['name']}.service"
+            return {
+                "synced": True,
+                "unit_name": unit,
+                "cwd": p["cwd"],
+                "node_version": p["node_version"],
+                "record": {"active_state": "active" if p.get("start_now") else "inactive", "sub_state": "running", "main_pid": 8800, "memory_bytes": 12345678},
+            }
+        if action == "node.app.status_batch":
+            return {
+                "username": p["username"],
+                "statuses": {
+                    u: {"unit": u, "active_state": "active", "sub_state": "running", "main_pid": 8800, "memory_bytes": 12345678, "active_since": ""}
+                    for u in (p.get("unit_names") or [])
+                },
+            }
+        if action == "node.app.action":
+            return {"ok": True, "op": p["op"], "unit": p["unit_name"]}
+        if action == "node.app.logs":
+            return {"unit": p["unit_name"], "lines": p.get("lines", 200), "content": "node app listening"}
+        if action == "node.app.run_cmd":
+            return {"ok": True, "exit_code": 0, "log": f"$ {p['command']}\ndone"}
+        if action == "node.app.delete":
+            return {"deleted": True, "unit": p["unit_name"]}
+        if action == "files.list":
+            sc = p["scope"]
+            root = "/" if sc == "system" else f"/mnt/data/home/{p['username']}"
+            cur = p.get("path") or root
+            fmap = getattr(self, "mock_files", {})
+            entries = [
+                {"name": name, "path": f"{cur.rstrip('/')}/{name}", "rel_path": f"/{name}", "kind": "file", "size": len(data), "mtime": "2026-12-20T00:00:00+00:00", "mode_octal": "0644", "mode_rwx": "-rw-r--r--", "owner": p.get("username") or "root", "group": p.get("username") or "root", "is_symlink": False, "link_target": "", "is_text": True, "is_image": False, "is_archive": False}
+                for (k_sc, name), data in fmap.items()
+                if k_sc == (sc, p.get("username"))
+            ]
+            return {"scope": sc, "root": root, "path": cur, "rel_path": "/", "parent_path": None, "breadcrumbs": [{"label": "~" if sc == "user" else "/", "path": root}], "has_package_json": False, "disk": {"total": 1000, "used": 100, "free": 900}, "total": len(entries), "entries": entries}
+        if action == "files.touch":
+            fmap = getattr(self, "mock_files", None)
+            if fmap is None:
+                fmap = {}
+                self.mock_files = fmap
+            fmap[(p["scope"], p.get("username")), p["name"]] = (p.get("content") or "").encode("utf-8")
+            return {"created": True, "path": f"/mnt/data/home/{p.get('username')}/{p['name']}"}
+        if action == "files.write":
+            fmap = getattr(self, "mock_files", None)
+            if fmap is None:
+                fmap = {}
+                self.mock_files = fmap
+            fname = p["path"].split("/")[-1]
+            fmap[(p["scope"], p.get("username")), fname] = p["content"].encode("utf-8")
+            return {"saved": True, "path": p["path"], "size": len(p["content"])}
+        if action == "files.read":
+            fname = p["path"].split("/")[-1]
+            data = getattr(self, "mock_files", {}).get(((p["scope"], p.get("username")), fname), b"")
+            return {"path": p["path"], "name": fname, "size": len(data), "is_binary": False, "content": data.decode("utf-8"), "mode_octal": "0644"}
+        if action == "files.stat":
+            fname = p["path"].split("/")[-1]
+            data = getattr(self, "mock_files", {}).get(((p["scope"], p.get("username")), fname), b"")
+            return {"name": fname, "path": p["path"], "kind": "file", "size": len(data)}
+        if action == "files.read_chunk":
+            fname = p["path"].split("/")[-1]
+            data = getattr(self, "mock_files", {}).get(((p["scope"], p.get("username")), fname), b"")
+            off = int(p.get("offset", 0))
+            chunk = data[off : off + int(p.get("length", 524288))]
+            return {"data_b64": base64.b64encode(chunk).decode("ascii"), "bytes_read": len(chunk), "offset": off, "total_size": len(data), "eof": (off + len(chunk)) >= len(data)}
+        if action == "files.upload_begin":
+            up = getattr(self, "mock_uploads", None)
+            if up is None:
+                up = {}
+                self.mock_uploads = up
+            uid = f"up-{len(up) + 1}"
+            up[uid] = {"scope": p["scope"], "username": p.get("username"), "name": p["filename"], "buf": bytearray()}
+            return {"upload_id": uid, "dest_path": f"/{p['filename']}"}
+        if action == "files.upload_chunk":
+            self.mock_uploads[p["upload_id"]]["buf"].extend(base64.b64decode(p["data_b64"]))
+            return {"ok": True, "size": len(self.mock_uploads[p["upload_id"]]["buf"])}
+        if action == "files.upload_finish":
+            item = self.mock_uploads.pop(p["upload_id"])
+            fmap = getattr(self, "mock_files", None)
+            if fmap is None:
+                fmap = {}
+                self.mock_files = fmap
+            fmap[(item["scope"], item["username"]), item["name"]] = bytes(item["buf"])
+            return {"uploaded": True, "path": f"/{item['name']}", "size": len(item["buf"])}
+        if action == "files.delete":
+            return {"deleted": list(p["paths"]), "count": len(p["paths"])}
         raise AssertionError(f"Unhandled mock action: {action}")
 
     async def acall(self, action: str, params: dict[str, Any] | None = None, *, timeout: float = 30.0) -> Any:
@@ -1418,3 +1556,90 @@ def test_terminal_websocket_bridge_roundtrip(tmp_path):
     finally:
         srv.close()
         t.join(timeout=2.0)
+
+
+def test_node_hosting_and_file_manager_api_flow(env):
+    app, _worker, _settings = env
+    admin, ah = _login(app, "opsadmin", "AdminPass123!")
+
+    cr = admin.post("/api/admin/users", headers=ah, json={"username": "alice"}).json()
+    alice = TestClient(app)
+    act = alice.post(
+        "/api/auth/activate",
+        json={"token": cr["activation_token"], "password": "AlicePassword99!"},
+    ).json()
+    al_h = {"X-CSRF-Token": act["csrf_token"]}
+    port_start = act["user"]["port_start"]
+
+    # Non-admin cannot access admin node versions or admin system files
+    assert alice.get("/api/admin/node/versions").status_code == 403
+    assert alice.get("/api/admin/files/list").status_code == 403
+
+    # Admin can inspect versions & browse system files
+    assert admin.get("/api/admin/node/versions").status_code == 200
+    assert admin.get("/api/admin/files/list?path=/").status_code == 200
+
+    # User Node hosting flow: out-of-range port rejected, valid port created
+    bad_port = alice.post(
+        "/api/users/me/node/apps",
+        headers=al_h,
+        json={
+            "name": "api",
+            "cwd": "/mnt/data/home/alice/api",
+            "node_version": "22.14.0",
+            "start_cmd": "npm run start",
+            "port": 9999,
+        },
+    )
+    assert bad_port.status_code == 400
+
+    created = alice.post(
+        "/api/users/me/node/apps",
+        headers=al_h,
+        json={
+            "name": "api",
+            "cwd": "/mnt/data/home/alice/api",
+            "node_version": "22.14.0",
+            "package_manager": "npm",
+            "start_cmd": "npm run start",
+            "build_cmd": "npm run build",
+            "port": port_start,
+            "env": {"FOO": "bar"},
+        },
+    )
+    assert created.status_code == 200, created.text
+    app_id = created.json()["app"]["id"]
+
+    # Admin cannot delete Node v22.14.0 while alice's app pins it
+    rm_busy = admin.delete("/api/admin/node/versions/22.14.0", headers=ah)
+    assert rm_busy.status_code == 400
+
+    # Overview, action, logs, install/build jobs, and delete
+    ov = alice.get("/api/users/me/node").json()
+    assert len(ov["apps"]) == 1
+    assert ov["apps"][0]["active_state"] == "active"
+    assert alice.post(f"/api/users/me/node/apps/{app_id}/action", headers=al_h, json={"op": "restart"}).status_code == 200
+    assert "listening" in alice.get(f"/api/users/me/node/apps/{app_id}/logs").json()["content"]
+    assert alice.post(f"/api/users/me/node/apps/{app_id}/install", headers=al_h).json()["job_id"]
+    assert alice.post(f"/api/users/me/node/apps/{app_id}/build", headers=al_h, json={}).json()["job_id"]
+    assert alice.delete(f"/api/users/me/node/apps/{app_id}", headers=al_h).status_code == 200
+
+    # Now version can be removed cleanly
+    assert admin.delete("/api/admin/node/versions/22.14.0", headers=ah).status_code == 200
+
+    # File Manager API flow: touch, write, read, upload, download, delete
+    assert alice.post("/api/users/me/files/touch", headers=al_h, json={"parent_path": "", "name": "hello.txt"}).status_code == 200
+    assert alice.put("/api/users/me/files/write", headers=al_h, json={"path": "/mnt/data/home/alice/hello.txt", "content": "你好文件管理器"}).status_code == 200
+    assert alice.get("/api/users/me/files/read?path=/mnt/data/home/alice/hello.txt").json()["content"] == "你好文件管理器"
+
+    up_resp = alice.post(
+        "/api/users/me/files/upload",
+        headers=al_h,
+        data={"dir_path": "", "overwrite": "true"},
+        files={"file": ("demo.bin", b"upanel-stream-bytes", "application/octet-stream")},
+    )
+    assert up_resp.status_code == 200, up_resp.text
+    dl_resp = alice.get("/api/users/me/files/download?path=/demo.bin")
+    assert dl_resp.status_code == 200
+    assert dl_resp.content == b"upanel-stream-bytes"
+    assert alice.post("/api/users/me/files/delete", headers=al_h, json={"paths": ["/demo.bin"]}).status_code == 200

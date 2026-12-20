@@ -129,7 +129,7 @@ def render_portal_conf(
         '    add_header Referrer-Policy "same-origin" always;\n'
     )
     grafana_block = _grafana_sso_locations(upstream, grafana_upstream)
-    proxy = _proxy_location_block(upstream, websocket=True, client_max_body="16m")
+    proxy = _proxy_location_block(upstream, websocket=True, client_max_body="100m")
     if cert_path and key_path:
         return (
             "# Managed by upanel — portal entrypoint\n"

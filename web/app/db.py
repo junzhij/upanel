@@ -175,6 +175,27 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 
 CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_jobs_created ON jobs(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS node_apps (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id         INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name            TEXT NOT NULL,
+    unit_name       TEXT NOT NULL,
+    cwd             TEXT NOT NULL,
+    node_version    TEXT NOT NULL DEFAULT 'system',
+    package_manager TEXT NOT NULL DEFAULT 'npm',
+    start_cmd       TEXT NOT NULL,
+    build_cmd       TEXT NOT NULL DEFAULT '',
+    port            INTEGER,
+    env_json        TEXT NOT NULL DEFAULT '{}',
+    auto_start      INTEGER NOT NULL DEFAULT 1,
+    created_at      TEXT NOT NULL,
+    updated_at      TEXT NOT NULL,
+    UNIQUE(user_id, name),
+    UNIQUE(user_id, unit_name)
+);
+
+CREATE INDEX IF NOT EXISTS idx_node_apps_user ON node_apps(user_id, name);
 """
 
 

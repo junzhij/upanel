@@ -4,7 +4,7 @@ const state = {
   portalFqdn: "",
   sshHost: "",
   baseDomain: "",
-  section: "overview", // overview | telemetry | terminal | ssh | routes | docker | systemd | agy | admin-users | admin-domains | admin-systemd | admin-settings
+  section: "overview", // overview | telemetry | terminal | files | node | ssh | routes | docker | systemd | agy | admin-users | admin-domains | admin-systemd | admin-settings
   sidebarPinned: localStorage.getItem("upanel_sidebar_pinned") !== "false",
   telemetryWindow: "15m",
   telemetryLive: true,
@@ -12,6 +12,12 @@ const state = {
   terminalActiveSession: null,
   terminalFontSize: Math.max(11, Math.min(20, Number(localStorage.getItem("upanel_term_font") || 13))),
   terminalRuntime: null,
+  filesScope: "user", // user | system
+  filesPath: "",
+  filesShowHidden: true,
+  filesSearchQuery: "",
+  nodeTab: "apps", // apps | versions
+  nodePrefillCwd: "",
   systemdScope: "user",
   systemdFilter: "all",
   systemdQuery: "",
@@ -33,6 +39,8 @@ const ICONS = {
   overview: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.8"/><rect x="14" y="3" width="7" height="5" rx="1.8"/><rect x="14" y="12" width="7" height="9" rx="1.8"/><rect x="3" y="16" width="7" height="5" rx="1.8"/></svg>`,
   telemetry: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m7 15 4-4 3 3 6-7"/></svg>`,
   terminal: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2.5"/><path d="m7 9 3 3-3 3"/><line x1="13" y1="15" x2="17" y2="15"/></svg>`,
+  files: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>`,
+  node: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 3 7v10l9 5 9-5V7l-9-5Z"/><path d="M9.5 14.5V9.5l5 5V9.5"/></svg>`,
   ssh: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="4.5"/></svg>`,
   routes: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8"/><path d="M3.6 15h16.8"/><path d="M12 3a14.5 14.5 0 0 0 0 18"/><path d="M12 3a14.5 14.5 0 0 1 0 18"/></svg>`,
   docker: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.3 7 12 12 20.7 7"/><line x1="12" y1="22" x2="12" y2="12"/></svg>`,
@@ -855,10 +863,12 @@ async function renderShell() {
     ["overview", "概览"],
     ["telemetry", "机器看板"],
     ["terminal", "远程终端"],
-    ["ssh", "SSH 密钥"],
-    ["routes", "反向代理"],
+    ["files", "文件管理"],
+    ["node", "Node 托管"],
     ["docker", "Docker 容器"],
     ["systemd", "用户服务"],
+    ["routes", "反向代理"],
+    ["ssh", "SSH 密钥"],
     ["agy", "Antigravity CLI"],
   ];
   const adminNav = [
@@ -1132,6 +1142,12 @@ async function renderSection() {
       case "terminal":
         await viewTerminal(main);
         break;
+      case "files":
+        await viewFiles(main);
+        break;
+      case "node":
+        await viewNode(main);
+        break;
       case "ssh":
         await viewSshKeys(main);
         break;
@@ -1317,30 +1333,30 @@ async function viewOverview(main) {
             <div style="font-weight:700">远程终端</div>
             <div class="small muted">在线 SSH 与持久会话</div>
           </div>
+          <div class="mini-tile clickable" data-goto="files">
+            <div class="row-between"><span class="tile-icon teal">F</span><span class="small muted">Files</span></div>
+            <div style="font-weight:700">文件管理</div>
+            <div class="small muted">编辑、上传下载与压缩</div>
+          </div>
+          <div class="mini-tile clickable" data-goto="node">
+            <div class="row-between"><span class="tile-icon mint">N</span><span class="small muted">Node.js</span></div>
+            <div style="font-weight:700">Node 托管</div>
+            <div class="small muted">多版本管理与应用守护</div>
+          </div>
           <div class="mini-tile clickable" data-goto="systemd">
-            <div class="row-between"><span class="tile-icon teal">S</span><span class="small muted">Systemd</span></div>
+            <div class="row-between"><span class="tile-icon violet">S</span><span class="small muted">Systemd</span></div>
             <div style="font-weight:700">服务管理</div>
             <div class="small muted">systemctl 启停与日志</div>
           </div>
-          <div class="mini-tile clickable" data-goto="ssh">
-            <div class="row-between"><span class="tile-icon violet">K</span><span class="small muted">SSH</span></div>
-            <div style="font-weight:700">SSH 密钥</div>
-            <div class="small muted">公钥管理与密钥对生成</div>
-          </div>
-          <div class="mini-tile clickable" data-goto="routes">
-            <div class="row-between"><span class="tile-icon mint">R</span><span class="small muted">HTTPS</span></div>
-            <div style="font-weight:700">反向代理</div>
-            <div class="small muted">泛域子域名与独立证书</div>
-          </div>
           <div class="mini-tile clickable" data-goto="docker">
-            <div class="row-between"><span class="tile-icon violet">D</span><span class="small muted">Rootless</span></div>
+            <div class="row-between"><span class="tile-icon indigo">D</span><span class="small muted">Rootless</span></div>
             <div style="font-weight:700">Docker 容器</div>
             <div class="small muted">容器、镜像与虚拟网络</div>
           </div>
-          <div class="mini-tile clickable" data-goto="agy">
-            <div class="row-between"><span class="tile-icon indigo">A</span><span class="small muted">CLI</span></div>
-            <div style="font-weight:700">Antigravity CLI</div>
-            <div class="small muted">版本切换与远程控制</div>
+          <div class="mini-tile clickable" data-goto="routes">
+            <div class="row-between"><span class="tile-icon teal">R</span><span class="small muted">HTTPS</span></div>
+            <div style="font-weight:700">反向代理</div>
+            <div class="small muted">泛域子域名与独立证书</div>
           </div>
         </div>
       </div>
@@ -4976,8 +4992,8 @@ function ensureXtermLoaded() {
   if (window.Terminal && window.FitAddon?.FitAddon) return Promise.resolve();
   if (!_xtermLoaderPromise) {
     _xtermLoaderPromise = (async () => {
-      await loadScriptOnce("/static/vendor/xterm.js?v=10");
-      await loadScriptOnce("/static/vendor/addon-fit.js?v=10");
+      await loadScriptOnce("/static/vendor/xterm.js?v=11");
+      await loadScriptOnce("/static/vendor/addon-fit.js?v=11");
       if (!window.Terminal || !window.FitAddon?.FitAddon) {
         throw new Error("终端渲染引擎初始化失败");
       }
@@ -5755,7 +5771,7 @@ function buildSystemdIni({
   return lines.join("\n") + "\n";
 }
 
-function openSystemdLogsModal({ apiBase, unit, scope }) {
+function openSystemdLogsModal({ apiBase, unit, scope, logsUrl = "" }) {
   let lines = 200;
   let since = "";
   let priority = "";
@@ -5769,6 +5785,7 @@ function openSystemdLogsModal({ apiBase, unit, scope }) {
       autoTimer = null;
     }
   };
+  const endpointBase = logsUrl || `${apiBase}/units/${encodeURIComponent(unit)}/logs`;
 
   openModal(
     `服务日志 · ${unit}`,
@@ -5840,9 +5857,7 @@ function openSystemdLogsModal({ apiBase, unit, scope }) {
               since,
               priority,
             });
-            const res = await api(
-              `${apiBase}/units/${encodeURIComponent(unit)}/logs?${qs.toString()}`
-            );
+            const res = await api(`${endpointBase}?${qs.toString()}`);
             rawText = res.content || "";
             renderFiltered();
           } catch (err) {
@@ -6543,6 +6558,1682 @@ async function viewSystemd(main, { scope = "user" } = {}) {
   if (toggleLingerBtn) toggleLingerBtn.onclick = () => doLinger(!data.linger);
   const initLingerBtn = document.getElementById("sd-init-linger");
   if (initLingerBtn) initLingerBtn.onclick = () => doLinger(true);
+}
+
+/* =========================================================================
+   File Manager (User Home Jail & Admin Full-System Mode)
+   ========================================================================= */
+function fileIconTag(entry) {
+  if (entry.kind === "dir") return `<span class="fm-icon dir">DIR</span>`;
+  if (entry.is_image) return `<span class="fm-icon img">IMG</span>`;
+  if (entry.is_archive) return `<span class="fm-icon arch">ARC</span>`;
+  if (entry.is_text) return `<span class="fm-icon code">TXT</span>`;
+  return `<span class="fm-icon file">BIN</span>`;
+}
+
+function uploadFileWithProgress(url, formData, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", url, true);
+    xhr.withCredentials = true;
+    if (state.csrf) xhr.setRequestHeader("X-CSRF-Token", state.csrf);
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable && onProgress) {
+        onProgress(Math.round((ev.loaded / ev.total) * 100), ev.loaded, ev.total);
+      }
+    };
+    xhr.onload = () => {
+      let body = {};
+      try { body = JSON.parse(xhr.responseText || "{}"); } catch {}
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve(body);
+      } else {
+        reject(new Error(body.detail || `上传失败 (${xhr.status})`));
+      }
+    };
+    xhr.onerror = () => reject(new Error("网络异常，上传中断"));
+    xhr.send(formData);
+  });
+}
+
+async function openFileEditorModal({ apiBase, path, onSaved }) {
+  let info;
+  try {
+    info = await api(`${apiBase}/read?path=${encodeURIComponent(path)}`);
+  } catch (err) {
+    toast(err.message, "err");
+    return;
+  }
+  if (info.is_binary) {
+    toast("该文件为二进制文件，请直接下载查看", "err");
+    return;
+  }
+  let dirty = false;
+  let onKeyDown = null;
+
+  openModal(
+    `编辑文件 · ${info.name}`,
+    `
+      <div class="row-between" style="margin-bottom:8px;gap:8px;flex-wrap:wrap">
+        <span class="mono small muted truncate" style="max-width:500px" title="${esc(info.path)}">${esc(info.path)}</span>
+        <div class="row" style="gap:8px">
+          <span class="badge" id="fe-dirty-badge">已同步</span>
+          <span class="small muted mono">${esc(fmtBytes(info.size))} · ${esc(info.mode_octal || "")}</span>
+        </div>
+      </div>
+      <textarea id="fe-content" class="fm-editor-area" spellcheck="false">${esc(info.content || "")}</textarea>
+      <div id="fe-err" class="small" style="color:var(--danger);min-height:18px;margin-top:6px"></div>
+      <div class="row-between" style="margin-top:6px">
+        <span class="small muted">快捷键：Ctrl / Cmd + S 立即保存</span>
+        <div class="row" style="gap:8px">
+          <button class="btn" id="fe-close">关闭</button>
+          <button class="btn btn-primary" id="fe-save">保存文件</button>
+        </div>
+      </div>
+    `,
+    {
+      size: "modal-lg",
+      backdropClose: false,
+      onClose: () => {
+        if (onKeyDown) window.removeEventListener("keydown", onKeyDown);
+      },
+      onMount: () => {
+        const ta = document.getElementById("fe-content");
+        const badge = document.getElementById("fe-dirty-badge");
+        const errEl = document.getElementById("fe-err");
+        const saveBtn = document.getElementById("fe-save");
+
+        const doSave = async () => {
+          errEl.textContent = "";
+          saveBtn.disabled = true;
+          saveBtn.textContent = "保存中…";
+          try {
+            await api(`${apiBase}/write`, {
+              method: "PUT",
+              body: { path: info.path, content: ta.value },
+            });
+            dirty = false;
+            badge.className = "badge badge-success";
+            badge.textContent = "已保存";
+            toast(`已保存 ${info.name}`);
+            if (onSaved) await onSaved();
+          } catch (err) {
+            errEl.textContent = err.message;
+          } finally {
+            saveBtn.disabled = false;
+            saveBtn.textContent = "保存文件";
+          }
+        };
+
+        ta.oninput = () => {
+          if (!dirty) {
+            dirty = true;
+            badge.className = "badge badge-warning";
+            badge.textContent = "未保存";
+          }
+        };
+        ta.onkeydown = (e) => {
+          if (e.key === "Tab") {
+            e.preventDefault();
+            const s = ta.selectionStart;
+            const end = ta.selectionEnd;
+            ta.value = ta.value.slice(0, s) + "  " + ta.value.slice(end);
+            ta.selectionStart = ta.selectionEnd = s + 2;
+            ta.dispatchEvent(new Event("input"));
+          }
+        };
+        onKeyDown = (e) => {
+          if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+            e.preventDefault();
+            doSave();
+          }
+        };
+        window.addEventListener("keydown", onKeyDown);
+        saveBtn.onclick = doSave;
+        document.getElementById("fe-close").onclick = async () => {
+          if (dirty) {
+            const ok = await confirmModal({
+              title: "放弃未保存更改",
+              message: `文件 ${info.name} 还有未保存的修改，确认关闭？`,
+              confirmText: "放弃修改",
+              danger: true,
+            });
+            if (!ok) return;
+          }
+          closeModal();
+        };
+      },
+    }
+  );
+}
+
+function openImagePreviewModal({ apiBase, entry }) {
+  const url = `${apiBase}/preview?path=${encodeURIComponent(entry.path)}&_t=${Date.now()}`;
+  const dlUrl = `${apiBase}/download?path=${encodeURIComponent(entry.path)}`;
+  openModal(
+    `图片预览 · ${entry.name}`,
+    `
+      <div style="text-align:center;background:var(--surface-2);border:1px solid var(--border);border-radius:12px;padding:16px;max-height:66vh;overflow:auto">
+        <img src="${esc(url)}" alt="${esc(entry.name)}" style="max-width:100%;max-height:60vh;border-radius:8px;object-fit:contain" />
+      </div>
+      <div class="row-between" style="margin-top:12px">
+        <span class="small muted mono">${esc(fmtBytes(entry.size))} · ${esc(entry.path)}</span>
+        <div class="row" style="gap:8px">
+          <a class="btn btn-sm" href="${esc(dlUrl)}" download>下载原图</a>
+          <button class="btn btn-sm btn-primary" id="img-prev-close">关闭</button>
+        </div>
+      </div>
+    `,
+    {
+      size: "modal-lg",
+      onMount: () => {
+        document.getElementById("img-prev-close").onclick = closeModal;
+      },
+    }
+  );
+}
+
+function openChmodModal({ apiBase, entry, onDone }) {
+  openModal(
+    `修改权限 · ${entry.name}`,
+    `
+      <div class="field">
+        <label>目标路径</label>
+        <div class="code-box mono">${esc(entry.path)}</div>
+      </div>
+      <div class="field">
+        <label>八进制权限（当前 ${esc(entry.mode_octal)} / ${esc(entry.mode_rwx)}）</label>
+        <input id="chm-mode" class="mono" value="${esc(entry.mode_octal)}" placeholder="例如 0644 或 0755" />
+      </div>
+      <div class="row" style="gap:6px;margin-bottom:10px">
+        <span class="small muted">快捷预设：</span>
+        <button class="btn btn-sm" data-m="0644">0644 (普通文件)</button>
+        <button class="btn btn-sm" data-m="0755">0755 (可执行/目录)</button>
+        <button class="btn btn-sm" data-m="0600">0600 (私密密钥)</button>
+        <button class="btn btn-sm" data-m="0700">0700 (私密目录)</button>
+      </div>
+      ${
+        entry.kind === "dir"
+          ? `<label style="display:inline-flex;align-items:center;gap:6px;margin-bottom:8px;cursor:pointer">
+               <input type="checkbox" id="chm-rec" style="width:auto" /> 递归应用到所有子目录与文件
+             </label>`
+          : ""
+      }
+      <div id="chm-err" class="small" style="color:var(--danger);min-height:18px"></div>
+      <div class="row-end" style="margin-top:8px">
+        <button class="btn" id="chm-cancel">取消</button>
+        <button class="btn btn-primary" id="chm-save">应用权限</button>
+      </div>
+    `,
+    {
+      size: "modal-sm",
+      onMount: () => {
+        const modeEl = document.getElementById("chm-mode");
+        document.querySelectorAll("[data-m]").forEach((b) => {
+          b.onclick = () => { modeEl.value = b.dataset.m; };
+        });
+        document.getElementById("chm-cancel").onclick = closeModal;
+        document.getElementById("chm-save").onclick = async () => {
+          const errEl = document.getElementById("chm-err");
+          errEl.textContent = "";
+          try {
+            await api(`${apiBase}/chmod`, {
+              method: "POST",
+              body: {
+                path: entry.path,
+                mode: modeEl.value.trim(),
+                recursive: Boolean(document.getElementById("chm-rec")?.checked),
+              },
+            });
+            closeModal();
+            toast(`权限已更新为 ${modeEl.value.trim()}`);
+            if (onDone) await onDone();
+          } catch (err) {
+            errEl.textContent = err.message;
+          }
+        };
+      },
+    }
+  );
+}
+
+function openRenameOrCopyModal({ apiBase, entry, mode = "rename", onDone }) {
+  const isCopy = mode === "copy";
+  const suggested = isCopy ? `${entry.path}.copy` : entry.path;
+  openModal(
+    isCopy ? `复制 · ${entry.name}` : `重命名 / 移动 · ${entry.name}`,
+    `
+      <div class="field">
+        <label>源路径</label>
+        <div class="code-box mono">${esc(entry.path)}</div>
+      </div>
+      <div class="field">
+        <label>目标路径 <span class="muted small">（可改名或修改目录路径）</span></label>
+        <input id="rc-dst" class="mono" value="${esc(suggested)}" />
+      </div>
+      <div id="rc-err" class="small" style="color:var(--danger);min-height:18px"></div>
+      <div class="row-end" style="margin-top:8px">
+        <button class="btn" id="rc-cancel">取消</button>
+        <button class="btn btn-primary" id="rc-ok">${isCopy ? "确认复制" : "确认移动"}</button>
+      </div>
+    `,
+    {
+      onMount: () => {
+        const dstEl = document.getElementById("rc-dst");
+        dstEl.focus();
+        document.getElementById("rc-cancel").onclick = closeModal;
+        document.getElementById("rc-ok").onclick = async () => {
+          const errEl = document.getElementById("rc-err");
+          errEl.textContent = "";
+          try {
+            await api(`${apiBase}/${isCopy ? "copy" : "rename"}`, {
+              method: "POST",
+              body: { src_path: entry.path, dst_path: dstEl.value.trim() },
+            });
+            closeModal();
+            toast(isCopy ? "已复制完成" : "已重命名/移动完成");
+            if (onDone) await onDone();
+          } catch (err) {
+            errEl.textContent = err.message;
+          }
+        };
+      },
+    }
+  );
+}
+
+function openCompressModal({ apiBase, paths, destDir, onDone }) {
+  const defaultName =
+    paths.length === 1
+      ? `${paths[0].split("/").filter(Boolean).pop() || "archive"}.zip`
+      : `archive-${Math.random().toString(36).slice(2, 6)}.zip`;
+  openModal(
+    `打包压缩 (${paths.length} 项)`,
+    `
+      <div class="field">
+        <label>压缩包文件名</label>
+        <input id="cmp-name" class="mono" value="${esc(defaultName)}" />
+      </div>
+      <div class="field">
+        <label>归档格式</label>
+        <select id="cmp-fmt">
+          <option value="zip" selected>ZIP (.zip)</option>
+          <option value="tar.gz">TAR.GZ (.tar.gz)</option>
+        </select>
+      </div>
+      <div id="cmp-err" class="small" style="color:var(--danger);min-height:18px"></div>
+      <div class="row-end" style="margin-top:8px">
+        <button class="btn" id="cmp-cancel">取消</button>
+        <button class="btn btn-primary" id="cmp-ok">开始压缩</button>
+      </div>
+    `,
+    {
+      size: "modal-sm",
+      onMount: () => {
+        const nameEl = document.getElementById("cmp-name");
+        const fmtEl = document.getElementById("cmp-fmt");
+        fmtEl.onchange = () => {
+          const base = nameEl.value.replace(/\.(zip|tar\.gz|tgz)$/i, "");
+          nameEl.value = fmtEl.value === "zip" ? `${base}.zip` : `${base}.tar.gz`;
+        };
+        document.getElementById("cmp-cancel").onclick = closeModal;
+        document.getElementById("cmp-ok").onclick = async () => {
+          const errEl = document.getElementById("cmp-err");
+          const btn = document.getElementById("cmp-ok");
+          errEl.textContent = "";
+          btn.disabled = true;
+          btn.textContent = "压缩中…";
+          try {
+            const res = await api(`${apiBase}/compress`, {
+              method: "POST",
+              body: {
+                paths,
+                dest_dir: destDir,
+                archive_name: nameEl.value.trim(),
+                format: fmtEl.value,
+              },
+            });
+            closeModal();
+            toast(`已生成压缩包（含 ${res.files} 个文件）`);
+            if (onDone) await onDone();
+          } catch (err) {
+            errEl.textContent = err.message;
+            btn.disabled = false;
+            btn.textContent = "开始压缩";
+          }
+        };
+      },
+    }
+  );
+}
+
+async function viewFiles(main) {
+  const canSystem = isAdmin() && !state.impersonate;
+  if (!canSystem && state.filesScope === "system") {
+    state.filesScope = "user";
+    state.filesPath = "";
+  }
+  const isSys = state.filesScope === "system";
+  const apiBase = isSys ? "/api/admin/files" : `/api/users/${targetSlug()}/files`;
+  const activeUser = state.targetProfile || state.me;
+
+  const isSearching = Boolean(state.filesSearchQuery.trim());
+  let data;
+  let searchData = null;
+  if (isSearching) {
+    const baseQuery = new URLSearchParams({
+      path: state.filesPath || (isSys ? "/" : ""),
+      show_hidden: state.filesShowHidden ? "true" : "false",
+    });
+    const sq = new URLSearchParams({
+      path: state.filesPath || (isSys ? "/" : ""),
+      query: state.filesSearchQuery.trim(),
+    });
+    [data, searchData] = await Promise.all([
+      api(`${apiBase}/list?${baseQuery.toString()}`),
+      api(`${apiBase}/search?${sq.toString()}`),
+    ]);
+  } else {
+    const qs = new URLSearchParams({
+      path: state.filesPath || (isSys ? "/" : ""),
+      show_hidden: state.filesShowHidden ? "true" : "false",
+    });
+    data = await api(`${apiBase}/list?${qs.toString()}`);
+  }
+  state.filesPath = data.path;
+  const entries = searchData ? searchData.entries || [] : data.entries || [];
+  const selected = new Set();
+
+  const diskBadge = data.disk
+    ? `<span class="badge">磁盘可用 ${esc(fmtBytes(data.disk.free))} / ${esc(fmtBytes(data.disk.total))}</span>`
+    : "";
+
+  main.innerHTML = `
+    <div class="page-head">
+      <div>
+        <div class="row" style="gap:10px;flex-wrap:wrap">
+          <h1>文件管理</h1>
+          <span class="badge ${isSys ? "badge-warning" : "badge-info"}">
+            ${isSys ? "宿主机全机 (/)" : `家目录 · ${esc(activeUser.username)}`}
+          </span>
+          ${diskBadge}
+        </div>
+        <div class="page-sub">支持拖拽多文件上传（单文件最大 100 MiB）、在线代码编辑、权限修改与 ZIP / TAR.GZ 压缩解压</div>
+      </div>
+      <div class="row" style="gap:8px;flex-wrap:wrap">
+        ${
+          canSystem
+            ? `<div class="fm-scope-switch">
+                 <button class="fm-scope-btn ${!isSys ? "active" : ""}" id="fm-sc-user">家目录</button>
+                 <button class="fm-scope-btn ${isSys ? "active" : ""}" id="fm-sc-sys">全机文件系统</button>
+               </div>`
+            : ""
+        }
+        <input type="file" id="fm-upload-input" multiple class="hidden" />
+        <button class="btn btn-primary" id="fm-btn-upload">上传文件</button>
+        <button class="btn" id="fm-btn-newfile">+ 文件</button>
+        <button class="btn" id="fm-btn-newdir">+ 目录</button>
+        <button class="btn" id="fm-btn-refresh">刷新</button>
+      </div>
+    </div>
+
+    <div class="card fm-dropzone" id="fm-dropzone">
+      <div class="fm-path-bar">
+        <div class="row" style="gap:6px;flex:1;min-width:220px">
+          <button class="btn btn-sm" id="fm-btn-up" ${data.parent_path ? "" : "disabled"} title="返回上级目录">↑ 上级</button>
+          <div class="fm-breadcrumbs" id="fm-breadcrumbs">
+            ${(data.breadcrumbs || [])
+              .map((c, idx, arr) => {
+                const isLast = idx === arr.length - 1;
+                return `${idx > 0 ? `<span class="fm-crumb-sep">/</span>` : ""}<button class="fm-crumb mono ${isLast ? "current" : ""}" data-cpath="${esc(c.path)}">${esc(c.label)}</button>`;
+              })
+              .join("")}
+          </div>
+          <button class="btn btn-sm" id="fm-btn-goto" title="手动输入路径跳转">跳转路径</button>
+        </div>
+        <div class="row" style="gap:8px;flex-wrap:wrap">
+          ${
+            !isSys
+              ? `<button class="btn btn-sm" id="fm-open-term" title="在当前目录启动 Screen 持久终端">在此打开终端</button>
+                 <button class="btn btn-sm ${data.has_package_json ? "btn-primary" : ""}" id="fm-host-node" title="将当前目录托管为 Node.js 服务">
+                   ${data.has_package_json ? "检测到 package.json · 托管为 Node 应用" : "托管为 Node 应用"}
+                 </button>`
+              : ""
+          }
+          <label class="small muted" style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;margin:0">
+            <input type="checkbox" id="fm-show-hidden" ${state.filesShowHidden ? "checked" : ""} style="width:auto" /> 隐藏文件
+          </label>
+          <input id="fm-search-input" placeholder="递归搜索文件名 (回车)…" value="${esc(state.filesSearchQuery)}" style="width:200px" />
+          ${isSearching ? `<button class="btn btn-sm" id="fm-clear-search">退出搜索</button>` : ""}
+        </div>
+      </div>
+
+      <div class="fm-upload-progress hidden" id="fm-upload-progress">
+        <div class="row-between" style="margin-bottom:6px">
+          <span class="small mono" id="fm-up-label">正在上传…</span>
+          <span class="small mono" id="fm-up-pct">0%</span>
+        </div>
+        <div class="thick-track"><div class="thick-fill" id="fm-up-bar" style="width:0%"></div></div>
+      </div>
+
+      <div class="fm-batch-bar hidden" id="fm-batch-bar">
+        <span class="small" style="font-weight:700" id="fm-batch-count">已选择 0 项</span>
+        <div class="row" style="gap:6px">
+          <button class="btn btn-sm" id="fm-batch-compress">打包压缩</button>
+          <button class="btn btn-sm btn-danger" id="fm-batch-delete">批量删除</button>
+          <button class="btn btn-sm" id="fm-batch-clear">取消选择</button>
+        </div>
+      </div>
+
+      ${
+        isSearching
+          ? `<div class="small muted" style="margin-bottom:10px">在 <span class="mono">${esc(data.path)}</span> 下搜索 "<strong class="mono">${esc(state.filesSearchQuery)}</strong>" 共找到 ${entries.length} 项${searchData?.truncated ? "（仅展示前 120 项）" : ""}</div>`
+          : ""
+      }
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th style="width:32px"><input type="checkbox" id="fm-check-all" style="width:auto" /></th>
+              <th>名称</th>
+              <th>大小</th>
+              <th>权限</th>
+              <th>所有者</th>
+              <th>修改时间</th>
+              <th style="text-align:right">操作</th>
+            </tr>
+          </thead>
+          <tbody id="fm-tbody">
+            ${
+              entries.length === 0
+                ? `<tr><td colspan="7" class="muted small" style="text-align:center;padding:30px">当前目录为空（可将本地文件直接拖拽到此处上传）</td></tr>`
+                : entries
+                    .map((e, i) => {
+                      const dlUrl = `${apiBase}/download?path=${encodeURIComponent(e.path)}`;
+                      const subPath = isSearching ? `<div class="small muted mono truncate" style="max-width:340px">${esc(e.rel_path)}</div>` : "";
+                      const symNote = e.is_symlink ? `<span class="small muted mono">→ ${esc(e.link_target)}</span>` : "";
+                      return `
+                        <tr data-idx="${i}">
+                          <td><input type="checkbox" class="fm-row-chk" data-path="${esc(e.path)}" style="width:auto" /></td>
+                          <td>
+                            <div class="fm-name-cell">
+                              ${fileIconTag(e)}
+                              <div style="min-width:0">
+                                <div class="row" style="gap:6px;flex-wrap:nowrap">
+                                  <button class="fm-entry-link mono" data-open="${i}" title="${esc(e.path)}">${esc(e.name)}</button>
+                                  ${symNote}
+                                </div>
+                                ${subPath}
+                              </div>
+                            </div>
+                          </td>
+                          <td class="mono small tabular">${e.kind === "dir" ? "-" : esc(fmtBytes(e.size))}</td>
+                          <td><button class="fm-mode-btn" data-chmod="${i}" title="${esc(e.mode_rwx)}">${esc(e.mode_octal)}</button></td>
+                          <td class="mono small muted">${esc(e.owner)}:${esc(e.group)}</td>
+                          <td class="small muted tabular" style="white-space:nowrap">${esc(fmtTime(e.mtime))}</td>
+                          <td style="text-align:right;white-space:nowrap">
+                            <div class="row-end" style="gap:4px">
+                              ${e.kind === "file" && e.is_text ? `<button class="btn btn-sm" data-edit="${i}">编辑</button>` : ""}
+                              ${e.kind === "file" && e.is_image ? `<button class="btn btn-sm" data-preview="${i}">预览</button>` : ""}
+                              ${e.kind === "file" && e.is_archive ? `<button class="btn btn-sm" data-extract="${i}">解压</button>` : ""}
+                              ${e.kind === "file" ? `<a class="btn btn-sm" href="${esc(dlUrl)}" download>下载</a>` : ""}
+                              <button class="btn btn-sm" data-rename="${i}">移动</button>
+                              <button class="btn btn-sm" data-copy="${i}">复制</button>
+                              <button class="btn btn-sm btn-danger" data-del="${i}">删除</button>
+                            </div>
+                          </td>
+                        </tr>
+                      `;
+                    })
+                    .join("")
+            }
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+
+  const syncBatchBar = () => {
+    const bar = document.getElementById("fm-batch-bar");
+    const cnt = document.getElementById("fm-batch-count");
+    if (selected.size > 0) {
+      bar.classList.remove("hidden");
+      cnt.textContent = `已选择 ${selected.size} 项`;
+    } else {
+      bar.classList.add("hidden");
+    }
+  };
+
+  const navigateDir = async (nextPath) => {
+    state.filesPath = nextPath;
+    state.filesSearchQuery = "";
+    await viewFiles(main);
+  };
+
+  const scUser = document.getElementById("fm-sc-user");
+  const scSys = document.getElementById("fm-sc-sys");
+  if (scUser) {
+    scUser.onclick = async () => {
+      state.filesScope = "user";
+      state.filesPath = "";
+      state.filesSearchQuery = "";
+      await viewFiles(main);
+    };
+  }
+  if (scSys) {
+    scSys.onclick = async () => {
+      state.filesScope = "system";
+      state.filesPath = "/";
+      state.filesSearchQuery = "";
+      await viewFiles(main);
+    };
+  }
+
+  document.getElementById("fm-btn-refresh").onclick = () => viewFiles(main);
+  document.getElementById("fm-btn-up").onclick = () => {
+    if (data.parent_path) navigateDir(data.parent_path);
+  };
+  main.querySelectorAll("[data-cpath]").forEach((btn) => {
+    btn.onclick = () => navigateDir(btn.dataset.cpath);
+  });
+
+  document.getElementById("fm-btn-goto").onclick = () => {
+    openModal(
+      "跳转到指定路径",
+      `
+        <div class="field">
+          <label>目录路径</label>
+          <input id="goto-path-inp" class="mono" value="${esc(data.path)}" />
+        </div>
+        <div class="row-end">
+          <button class="btn" id="goto-cancel">取消</button>
+          <button class="btn btn-primary" id="goto-ok">跳转</button>
+        </div>
+      `,
+      {
+        size: "modal-sm",
+        onMount: () => {
+          const inp = document.getElementById("goto-path-inp");
+          inp.focus();
+          inp.select();
+          document.getElementById("goto-cancel").onclick = closeModal;
+          const go = async () => {
+            const p = inp.value.trim();
+            closeModal();
+            if (p) await navigateDir(p);
+          };
+          document.getElementById("goto-ok").onclick = go;
+          inp.onkeydown = (e) => { if (e.key === "Enter") go(); };
+        },
+      }
+    );
+  };
+
+  document.getElementById("fm-show-hidden").onchange = async (e) => {
+    state.filesShowHidden = e.target.checked;
+    await viewFiles(main);
+  };
+
+  const searchInput = document.getElementById("fm-search-input");
+  searchInput.onkeydown = async (e) => {
+    if (e.key === "Enter") {
+      state.filesSearchQuery = searchInput.value.trim();
+      await viewFiles(main);
+    } else if (e.key === "Escape" && state.filesSearchQuery) {
+      state.filesSearchQuery = "";
+      await viewFiles(main);
+    }
+  };
+  const clearSearchBtn = document.getElementById("fm-clear-search");
+  if (clearSearchBtn) {
+    clearSearchBtn.onclick = async () => {
+      state.filesSearchQuery = "";
+      await viewFiles(main);
+    };
+  }
+
+  // Cross-module actions: Open Terminal here & Host as Node App
+  const openTermBtn = document.getElementById("fm-open-term");
+  if (openTermBtn) {
+    openTermBtn.onclick = async () => {
+      const slug = (data.path.split("/").filter(Boolean).pop() || "dir")
+        .replace(/[^A-Za-z0-9_-]/g, "")
+        .slice(0, 18) || "dir";
+      const sname = `${slug}-${Math.random().toString(36).slice(2, 6)}`;
+      try {
+        const res = await api(`/api/users/${targetSlug()}/terminal/sessions`, {
+          method: "POST",
+          body: { name: sname, cwd: data.path, command: "", keep_open: true },
+        });
+        state.terminalActiveSession = res.session?.id || sname;
+        toast(`已在 ${data.path} 启动持久终端 ${sname}`);
+        await navigateTo("terminal");
+      } catch (err) {
+        toast(err.message, "err");
+      }
+    };
+  }
+  const hostNodeBtn = document.getElementById("fm-host-node");
+  if (hostNodeBtn) {
+    hostNodeBtn.onclick = async () => {
+      state.nodeTab = "apps";
+      state.nodePrefillCwd = data.path;
+      await navigateTo("node");
+    };
+  }
+
+  // Create file / dir
+  const openCreateEntry = (kind) => {
+    openModal(
+      kind === "dir" ? "新建目录" : "新建文件",
+      `
+        <div class="field">
+          <label>${kind === "dir" ? "目录名称" : "文件名称"}</label>
+          <input id="ce-name" class="mono" placeholder="${kind === "dir" ? "例如 src 或 my-app" : "例如 server.js 或 .env"}" />
+        </div>
+        <div id="ce-err" class="small" style="color:var(--danger);min-height:18px"></div>
+        <div class="row-end">
+          <button class="btn" id="ce-cancel">取消</button>
+          <button class="btn btn-primary" id="ce-ok">创建</button>
+        </div>
+      `,
+      {
+        size: "modal-sm",
+        onMount: () => {
+          const inp = document.getElementById("ce-name");
+          inp.focus();
+          document.getElementById("ce-cancel").onclick = closeModal;
+          const submit = async () => {
+            const errEl = document.getElementById("ce-err");
+            errEl.textContent = "";
+            try {
+              const res = await api(`${apiBase}/${kind === "dir" ? "mkdir" : "touch"}`, {
+                method: "POST",
+                body: { parent_path: data.path, name: inp.value.trim() },
+              });
+              closeModal();
+              toast(`已创建 ${inp.value.trim()}`);
+              await viewFiles(main);
+              if (kind === "file" && res.path) {
+                openFileEditorModal({ apiBase, path: res.path, onSaved: () => viewFiles(main) });
+              }
+            } catch (err) {
+              errEl.textContent = err.message;
+            }
+          };
+          document.getElementById("ce-ok").onclick = submit;
+          inp.onkeydown = (e) => { if (e.key === "Enter") submit(); };
+        },
+      }
+    );
+  };
+  document.getElementById("fm-btn-newdir").onclick = () => openCreateEntry("dir");
+  document.getElementById("fm-btn-newfile").onclick = () => openCreateEntry("file");
+
+  // Multi-file upload (button + drag-and-drop)
+  const doUploadFiles = async (fileList) => {
+    const files = Array.from(fileList || []);
+    if (!files.length) return;
+    const progWrap = document.getElementById("fm-upload-progress");
+    const progLbl = document.getElementById("fm-up-label");
+    const progPct = document.getElementById("fm-up-pct");
+    const progBar = document.getElementById("fm-up-bar");
+    progWrap.classList.remove("hidden");
+    let okCount = 0;
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      progLbl.textContent = `正在上传 (${i + 1}/${files.length})：${f.name}`;
+      progPct.textContent = "0%";
+      progBar.style.width = "0%";
+      const fd = new FormData();
+      fd.append("dir_path", data.path);
+      fd.append("overwrite", "true");
+      fd.append("file", f);
+      try {
+        await uploadFileWithProgress(`${apiBase}/upload`, fd, (pct) => {
+          progPct.textContent = `${pct}%`;
+          progBar.style.width = `${pct}%`;
+        });
+        okCount++;
+      } catch (err) {
+        toast(`${f.name} 上传失败：${err.message}`, "err");
+      }
+    }
+    progWrap.classList.add("hidden");
+    if (okCount > 0) {
+      toast(`已上传 ${okCount} 个文件`);
+      await viewFiles(main);
+    }
+  };
+
+  const uploadInput = document.getElementById("fm-upload-input");
+  document.getElementById("fm-btn-upload").onclick = () => uploadInput.click();
+  uploadInput.onchange = () => {
+    const files = uploadInput.files;
+    doUploadFiles(files);
+    uploadInput.value = "";
+  };
+
+  const dropzone = document.getElementById("fm-dropzone");
+  dropzone.ondragover = (e) => {
+    e.preventDefault();
+    dropzone.classList.add("drag-over");
+  };
+  dropzone.ondragleave = (e) => {
+    if (!dropzone.contains(e.relatedTarget)) dropzone.classList.remove("drag-over");
+  };
+  dropzone.ondrop = (e) => {
+    e.preventDefault();
+    dropzone.classList.remove("drag-over");
+    if (e.dataTransfer?.files?.length) doUploadFiles(e.dataTransfer.files);
+  };
+
+  // Row selection & batch operations
+  const checkAll = document.getElementById("fm-check-all");
+  const rowChecks = Array.from(main.querySelectorAll(".fm-row-chk"));
+  checkAll.onchange = () => {
+    selected.clear();
+    rowChecks.forEach((c) => {
+      c.checked = checkAll.checked;
+      if (checkAll.checked) selected.add(c.dataset.path);
+    });
+    syncBatchBar();
+  };
+  rowChecks.forEach((c) => {
+    c.onchange = () => {
+      if (c.checked) selected.add(c.dataset.path);
+      else selected.delete(c.dataset.path);
+      checkAll.checked = rowChecks.length > 0 && selected.size === rowChecks.length;
+      syncBatchBar();
+    };
+  });
+  document.getElementById("fm-batch-clear").onclick = () => {
+    selected.clear();
+    checkAll.checked = false;
+    rowChecks.forEach((c) => { c.checked = false; });
+    syncBatchBar();
+  };
+  document.getElementById("fm-batch-compress").onclick = () => {
+    if (!selected.size) return;
+    openCompressModal({
+      apiBase,
+      paths: Array.from(selected),
+      destDir: data.path,
+      onDone: () => viewFiles(main),
+    });
+  };
+  document.getElementById("fm-batch-delete").onclick = async () => {
+    const list = Array.from(selected);
+    if (!list.length) return;
+    const ok = await confirmModal({
+      title: "批量删除确认",
+      message: `确认永久删除已选中的 ${list.length} 个文件或目录？此操作不可恢复。`,
+      confirmText: "确认删除",
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await api(`${apiBase}/delete`, { method: "POST", body: { paths: list } });
+      toast(`已删除 ${list.length} 项`);
+      await viewFiles(main);
+    } catch (err) {
+      toast(err.message, "err");
+    }
+  };
+
+  // Per-row actions
+  main.querySelectorAll("[data-open]").forEach((btn) => {
+    btn.onclick = () => {
+      const e = entries[Number(btn.dataset.open)];
+      if (!e) return;
+      if (e.kind === "dir") navigateDir(e.path);
+      else if (e.is_image) openImagePreviewModal({ apiBase, entry: e });
+      else if (e.is_text) openFileEditorModal({ apiBase, path: e.path, onSaved: () => viewFiles(main) });
+      else window.open(`${apiBase}/download?path=${encodeURIComponent(e.path)}`, "_blank");
+    };
+  });
+  main.querySelectorAll("[data-edit]").forEach((btn) => {
+    btn.onclick = () =>
+      openFileEditorModal({
+        apiBase,
+        path: entries[Number(btn.dataset.edit)].path,
+        onSaved: () => viewFiles(main),
+      });
+  });
+  main.querySelectorAll("[data-preview]").forEach((btn) => {
+    btn.onclick = () =>
+      openImagePreviewModal({ apiBase, entry: entries[Number(btn.dataset.preview)] });
+  });
+  main.querySelectorAll("[data-extract]").forEach((btn) => {
+    btn.onclick = async () => {
+      const e = entries[Number(btn.dataset.extract)];
+      const ok = await confirmModal({
+        title: "解压归档文件",
+        message: `确认将 ${e.name} 解压到当前目录 (${data.path})？`,
+        confirmText: "开始解压",
+      });
+      if (!ok) return;
+      try {
+        const res = await api(`${apiBase}/extract`, {
+          method: "POST",
+          body: { archive_path: e.path, dest_dir: data.path },
+        });
+        toast(`解压完成（共 ${res.files} 个条目）`);
+        await viewFiles(main);
+      } catch (err) {
+        toast(err.message, "err");
+      }
+    };
+  });
+  main.querySelectorAll("[data-chmod]").forEach((btn) => {
+    btn.onclick = () =>
+      openChmodModal({
+        apiBase,
+        entry: entries[Number(btn.dataset.chmod)],
+        onDone: () => viewFiles(main),
+      });
+  });
+  main.querySelectorAll("[data-rename]").forEach((btn) => {
+    btn.onclick = () =>
+      openRenameOrCopyModal({
+        apiBase,
+        entry: entries[Number(btn.dataset.rename)],
+        mode: "rename",
+        onDone: () => viewFiles(main),
+      });
+  });
+  main.querySelectorAll("[data-copy]").forEach((btn) => {
+    btn.onclick = () =>
+      openRenameOrCopyModal({
+        apiBase,
+        entry: entries[Number(btn.dataset.copy)],
+        mode: "copy",
+        onDone: () => viewFiles(main),
+      });
+  });
+  main.querySelectorAll("[data-del]").forEach((btn) => {
+    btn.onclick = async () => {
+      const e = entries[Number(btn.dataset.del)];
+      const ok = await confirmModal({
+        title: "删除确认",
+        message: `确认永久删除 ${e.kind === "dir" ? "目录" : "文件"} "${e.name}"？此操作不可恢复。`,
+        confirmText: "确认删除",
+        danger: true,
+      });
+      if (!ok) return;
+      try {
+        await api(`${apiBase}/delete`, { method: "POST", body: { paths: [e.path] } });
+        toast(`已删除 ${e.name}`);
+        await viewFiles(main);
+      } catch (err) {
+        toast(err.message, "err");
+      }
+    };
+  });
+}
+
+/* =========================================================================
+   Node.js Hosting (Multi-Version Runtime + Systemd App Hosting)
+   ========================================================================= */
+function parseEnvTextToObject(text) {
+  const obj = {};
+  for (const raw of (text || "").split("\n")) {
+    const line = raw.trim();
+    if (!line || line.startsWith("#")) continue;
+    const eq = line.indexOf("=");
+    if (eq <= 0) continue;
+    const k = line.slice(0, eq).trim();
+    const v = line.slice(eq + 1);
+    if (k) obj[k] = v;
+  }
+  return obj;
+}
+
+function envObjectToText(obj) {
+  return Object.entries(obj || {})
+    .map(([k, v]) => `${k}=${v}`)
+    .join("\n");
+}
+
+function openNodeAppModal({
+  existingApp = null,
+  runtime,
+  suggestedPort,
+  portStart,
+  portEnd,
+  prefillCwd = "",
+  onSaved,
+}) {
+  const isEdit = Boolean(existingApp);
+  const installedVers = runtime?.installed_versions || [];
+  const sysVer = runtime?.system_node?.version || "";
+  const curVer = existingApp ? existingApp.node_version : runtime?.default_version || "system";
+  const curCwd = existingApp ? existingApp.cwd : prefillCwd || runtime?.home_dir || "~";
+  const curPort = existingApp
+    ? existingApp.port ?? ""
+    : suggestedPort ?? "";
+
+  const versionOpts = [
+    `<option value="system" ${curVer === "system" ? "selected" : ""}>系统默认 Node${sysVer ? ` (v${esc(sysVer)})` : ""}</option>`,
+    ...installedVers.map(
+      (v) =>
+        `<option value="${esc(v.version)}" ${curVer === v.version ? "selected" : ""}>缓存版本 v${esc(v.version)}</option>`
+    ),
+  ].join("");
+
+  openModal(
+    isEdit ? `编辑 Node 应用 · ${existingApp.name}` : "新建 Node.js 托管应用",
+    `
+      <div class="field">
+        <label>项目目录 <span class="muted small">（用户家目录内）</span></label>
+        <div class="row" style="gap:6px">
+          <input id="na-cwd" class="mono" value="${esc(curCwd)}" style="flex:1" placeholder="~/my-node-app" />
+          <button class="btn btn-sm" id="na-inspect-btn" type="button">自动识别 package.json</button>
+        </div>
+        <div id="na-inspect-hint" class="small muted" style="margin-top:4px"></div>
+      </div>
+
+      <div class="grid-2">
+        <div class="field">
+          <label>应用名称 <span class="muted small">（小写字母/数字/-/_）</span></label>
+          <input id="na-name" class="mono" value="${esc(existingApp?.name || "")}" ${isEdit ? "disabled" : ""} placeholder="例如 my-web-api" />
+        </div>
+        <div class="field">
+          <label>Node.js 运行版本</label>
+          <select id="na-ver">${versionOpts}</select>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="field">
+          <label>监听端口 <span class="muted small">（自动注入 PORT${portStart ? `，范围 ${portStart}–${portEnd}` : ""}）</span></label>
+          <input id="na-port" type="number" class="mono" value="${esc(curPort)}" placeholder="留空表示不指定端口" />
+        </div>
+        <div class="field">
+          <label>包管理器</label>
+          <select id="na-pm">
+            ${["npm", "pnpm", "yarn", "none"]
+              .map(
+                (pm) =>
+                  `<option value="${pm}" ${(existingApp?.package_manager || "npm") === pm ? "selected" : ""}>${pm}</option>`
+              )
+              .join("")}
+          </select>
+        </div>
+      </div>
+
+      <div class="field hidden" id="na-scripts-wrap">
+        <label>检测到的 package.json scripts <span class="muted small">（点击快速填入启动命令）</span></label>
+        <div class="row" id="na-scripts-chips" style="gap:6px;flex-wrap:wrap"></div>
+      </div>
+
+      <div class="field">
+        <label>启动命令 (Start Command)</label>
+        <input id="na-start" class="mono" value="${esc(existingApp?.start_cmd || "")}" placeholder="例如 npm run start 或 node server.js" />
+      </div>
+
+      <div class="field">
+        <label>构建命令 (Build Command，可选)</label>
+        <input id="na-build" class="mono" value="${esc(existingApp?.build_cmd || "")}" placeholder="例如 npm run build" />
+      </div>
+
+      <div class="field">
+        <label>环境变量 <span class="muted small">（每行一个 KEY=VALUE，默认已注入 NODE_ENV=production 与 PORT）</span></label>
+        <textarea id="na-env" class="mono" rows="3" placeholder="API_SECRET=xxx&#10;HOST=127.0.0.1">${esc(envObjectToText(existingApp?.env))}</textarea>
+      </div>
+
+      <div class="row" style="gap:16px;margin:8px 0">
+        <label style="display:inline-flex;align-items:center;gap:6px;margin:0;cursor:pointer">
+          <input type="checkbox" id="na-autostart" ${existingApp ? (existingApp.auto_start ? "checked" : "") : "checked"} style="width:auto" />
+          开机自启 (systemd enable)
+        </label>
+        <label style="display:inline-flex;align-items:center;gap:6px;margin:0;cursor:pointer">
+          <input type="checkbox" id="na-runnow" checked style="width:auto" />
+          ${isEdit ? "保存后立即重启生效" : "创建后立即启动"}
+        </label>
+      </div>
+
+      <div id="na-err" class="small" style="color:var(--danger);min-height:18px"></div>
+      <div class="row-end" style="margin-top:8px">
+        <button class="btn" id="na-cancel">取消</button>
+        <button class="btn btn-primary" id="na-submit">${isEdit ? "保存配置" : "创建并托管"}</button>
+      </div>
+    `,
+    {
+      size: "modal-lg",
+      onMount: () => {
+        const cwdEl = document.getElementById("na-cwd");
+        const nameEl = document.getElementById("na-name");
+        const pmEl = document.getElementById("na-pm");
+        const startEl = document.getElementById("na-start");
+        const buildEl = document.getElementById("na-build");
+        const hintEl = document.getElementById("na-inspect-hint");
+        const scriptsWrap = document.getElementById("na-scripts-wrap");
+        const scriptsChips = document.getElementById("na-scripts-chips");
+        const errEl = document.getElementById("na-err");
+
+        const runInspect = async ({ autoFillEmpty = true } = {}) => {
+          const dir = cwdEl.value.trim();
+          if (!dir) return;
+          hintEl.textContent = "正在扫描项目目录…";
+          try {
+            const info = await api(
+              `/api/users/${targetSlug()}/node/inspect-dir?cwd=${encodeURIComponent(dir)}`
+            );
+            if (!info.exists) {
+              hintEl.innerHTML = `<span style="color:var(--danger)">目录不存在：${esc(info.cwd)}</span>`;
+              scriptsWrap.classList.add("hidden");
+              return;
+            }
+            cwdEl.value = info.cwd;
+            const parts = [];
+            if (info.has_package_json) {
+              parts.push(`检测到 package.json (${esc(info.package_name || "未命名")})`);
+              parts.push(`包管理器：${esc(info.detected_pm)}`);
+              if (!info.has_node_modules) parts.push(`<span style="color:var(--warning)">未发现 node_modules（创建后可点击「安装依赖」）</span>`);
+            } else {
+              parts.push("未发现 package.json，可直接填写 node 启动命令");
+            }
+            hintEl.innerHTML = parts.join(" · ");
+
+            if (autoFillEmpty) {
+              if (!isEdit && !nameEl.value.trim() && info.suggested_name) {
+                nameEl.value = info.suggested_name;
+              }
+              if (!isEdit && info.detected_pm) pmEl.value = info.detected_pm;
+              if (!startEl.value.trim() && info.suggested_start_cmd) {
+                startEl.value = info.suggested_start_cmd;
+              }
+              if (!buildEl.value.trim() && info.suggested_build_cmd) {
+                buildEl.value = info.suggested_build_cmd;
+              }
+            }
+
+            const entries = Object.entries(info.scripts || {});
+            if (entries.length) {
+              scriptsWrap.classList.remove("hidden");
+              scriptsChips.innerHTML = entries
+                .map(
+                  ([k, v]) =>
+                    `<button type="button" class="btn btn-sm" data-script="${esc(k)}" title="${esc(v)}">${esc(k)}</button>`
+                )
+                .join("");
+              scriptsChips.querySelectorAll("[data-script]").forEach((b) => {
+                b.onclick = () => {
+                  const pm = pmEl.value === "none" ? "npm" : pmEl.value;
+                  startEl.value = `${pm} run ${b.dataset.script}`;
+                };
+              });
+            } else {
+              scriptsWrap.classList.add("hidden");
+            }
+          } catch (err) {
+            hintEl.innerHTML = `<span style="color:var(--danger)">${esc(err.message)}</span>`;
+          }
+        };
+
+        document.getElementById("na-inspect-btn").onclick = () => runInspect({ autoFillEmpty: true });
+        if (!isEdit && prefillCwd) {
+          runInspect({ autoFillEmpty: true });
+        }
+
+        document.getElementById("na-cancel").onclick = closeModal;
+        document.getElementById("na-submit").onclick = async () => {
+          errEl.textContent = "";
+          const btn = document.getElementById("na-submit");
+          const rawPort = document.getElementById("na-port").value.trim();
+          const portVal = rawPort ? Number(rawPort) : null;
+          const envObj = parseEnvTextToObject(document.getElementById("na-env").value);
+          btn.disabled = true;
+          btn.textContent = isEdit ? "保存中…" : "创建中…";
+          try {
+            if (isEdit) {
+              await api(`/api/users/${targetSlug()}/node/apps/${existingApp.id}`, {
+                method: "PUT",
+                body: {
+                  cwd: cwdEl.value.trim(),
+                  node_version: document.getElementById("na-ver").value,
+                  package_manager: pmEl.value,
+                  start_cmd: startEl.value.trim(),
+                  build_cmd: buildEl.value.trim(),
+                  port: portVal,
+                  clear_port: portVal === null,
+                  env: envObj,
+                  auto_start: document.getElementById("na-autostart").checked,
+                  restart: document.getElementById("na-runnow").checked,
+                },
+              });
+              toast(`已更新应用 ${existingApp.name}`);
+            } else {
+              await api(`/api/users/${targetSlug()}/node/apps`, {
+                method: "POST",
+                body: {
+                  name: nameEl.value.trim(),
+                  cwd: cwdEl.value.trim(),
+                  node_version: document.getElementById("na-ver").value,
+                  package_manager: pmEl.value,
+                  start_cmd: startEl.value.trim(),
+                  build_cmd: buildEl.value.trim(),
+                  port: portVal,
+                  env: envObj,
+                  auto_start: document.getElementById("na-autostart").checked,
+                  start_now: document.getElementById("na-runnow").checked,
+                },
+              });
+              toast(`已创建并托管应用 ${nameEl.value.trim()}`);
+            }
+            closeModal();
+            if (onSaved) await onSaved();
+          } catch (err) {
+            errEl.textContent = err.message;
+            btn.disabled = false;
+            btn.textContent = isEdit ? "保存配置" : "创建并托管";
+          }
+        };
+      },
+    }
+  );
+}
+
+async function viewNode(main, { checkUpstream = false, forceUpstream = false } = {}) {
+  const overview = await api(`/api/users/${targetSlug()}/node`);
+  const runtime = overview.runtime || {};
+  const apps = overview.apps || [];
+  const installedVers = runtime.installed_versions || [];
+  const sysNode = runtime.system_node || {};
+
+  let adminVersions = null;
+  if (isAdmin() && state.nodeTab === "versions") {
+    try {
+      const qs = new URLSearchParams({
+        check_upstream: checkUpstream ? "true" : "false",
+        force: forceUpstream ? "true" : "false",
+      });
+      adminVersions = await api(`/api/admin/node/versions?${qs.toString()}`);
+    } catch {}
+  }
+
+  const runningCount = apps.filter((a) => a.active_state === "active").length;
+
+  main.innerHTML = `
+    <div class="page-head">
+      <div>
+        <div class="row" style="gap:10px;flex-wrap:wrap">
+          <h1>Node.js 托管</h1>
+          <span class="badge badge-info">默认 Node ${runtime.effective_version ? `v${esc(runtime.effective_version)}` : "未安装"}</span>
+          <span class="badge badge-success badge-dot">运行中 ${runningCount} / ${apps.length}</span>
+        </div>
+        <div class="page-sub">管理多版本 Node.js 运行时，将项目一键托管为持久化用户级 Systemd 服务并关联反向代理</div>
+      </div>
+      <div class="row" style="gap:8px;flex-wrap:wrap">
+        <button class="btn btn-primary" id="nd-new-app">+ 新建 Node 应用</button>
+        <button class="btn" id="nd-refresh">刷新</button>
+      </div>
+    </div>
+
+    <div class="tabs">
+      <button class="tab-btn ${state.nodeTab === "apps" ? "active" : ""}" data-ntab="apps">托管应用 (${apps.length})</button>
+      <button class="tab-btn ${state.nodeTab === "versions" ? "active" : ""}" data-ntab="versions">Node 版本管理 (${installedVers.length + (sysNode.installed ? 1 : 0)})</button>
+    </div>
+
+    <div id="nd-body"></div>
+  `;
+
+  const bodyEl = document.getElementById("nd-body");
+
+  if (state.nodeTab === "apps") {
+    const defaultSelectOpts = [
+      `<option value="system" ${runtime.default_version === "system" ? "selected" : ""}>系统默认${sysNode.version ? ` (v${esc(sysNode.version)})` : ""}</option>`,
+      ...installedVers.map(
+        (v) =>
+          `<option value="${esc(v.version)}" ${runtime.default_version === v.version ? "selected" : ""}>v${esc(v.version)}</option>`
+      ),
+    ].join("");
+
+    bodyEl.innerHTML = `
+      <div class="card" style="margin-bottom:16px">
+        <div class="version-bar">
+          <div>
+            <div style="font-weight:700">当前用户终端默认 Node 版本</div>
+            <div class="small muted">写入 <code class="mono">~/.bashrc</code> 的 PATH，不影响已单独锁定版本的托管应用</div>
+          </div>
+          <div class="row" style="gap:8px">
+            <select id="nd-default-ver" style="width:auto;min-width:190px">${defaultSelectOpts}</select>
+            <button class="btn btn-sm btn-primary" id="nd-save-default">切换默认版本</button>
+          </div>
+        </div>
+      </div>
+
+      ${
+        apps.length === 0
+          ? `<div class="card" style="text-align:center;padding:36px 20px">
+               <div style="font-size:16px;font-weight:700;margin-bottom:6px">尚未托管任何 Node.js 应用</div>
+               <div class="small muted" style="margin-bottom:16px">可选择已有项目目录自动读取 package.json，自动生成用户级 Systemd 守护服务、分配端口并绑定 HTTPS 域名</div>
+               <button class="btn btn-primary" id="nd-empty-new">+ 新建第一个 Node 应用</button>
+             </div>`
+          : `<div class="node-app-grid">
+               ${apps
+                 .map((a) => {
+                   const isRun = a.active_state === "active";
+                   const routeBadges = (a.routes || [])
+                     .map((r) => {
+                       const proto = r.tls_enabled ? "https" : "http";
+                       return `<a class="badge badge-info" href="${proto}://${esc(r.fqdn)}" target="_blank" rel="noopener">${esc(r.fqdn)} ↗</a>`;
+                     })
+                     .join(" ");
+                   return `
+                     <div class="card node-app-card">
+                       <div class="row-between" style="gap:8px">
+                         <div class="row" style="gap:8px">
+                           <h3 style="margin:0;font-size:16px" class="mono">${esc(a.name)}</h3>
+                           ${systemdStateBadge(a)}
+                         </div>
+                         <div class="row" style="gap:6px">
+                           <span class="badge">${a.node_version === "system" ? "系统 Node" : `Node v${esc(a.node_version)}`}</span>
+                           ${a.auto_start ? `<span class="badge badge-info">自启</span>` : ""}
+                         </div>
+                       </div>
+
+                       <div class="node-app-meta mono">
+                         <div style="grid-column:1 / -1">
+                           <span class="muted">目录：</span><span title="${esc(a.cwd)}">${esc(a.cwd)}</span>
+                         </div>
+                         <div style="grid-column:1 / -1">
+                           <span class="muted">启动：</span><span>${esc(a.start_cmd)}</span>
+                         </div>
+                         <div><span class="muted">端口：</span>${a.port ? `<strong>${a.port}</strong>` : "-"}</div>
+                         <div><span class="muted">进程：</span>${a.main_pid ? `PID ${a.main_pid}` : "-"}${a.memory_bytes ? ` · ${esc(fmtBytes(a.memory_bytes))}` : ""}</div>
+                       </div>
+
+                       <div class="row-between" style="gap:8px;flex-wrap:wrap">
+                         <div class="row" style="gap:6px;flex-wrap:wrap">
+                           ${routeBadges || `<span class="small muted">未绑定反代域名</span>`}
+                         </div>
+                         ${
+                           a.port
+                             ? `<button class="btn btn-sm" data-na-route="${a.port}">+ 绑定反代</button>`
+                             : ""
+                         }
+                       </div>
+
+                       <div class="row" style="gap:6px;flex-wrap:wrap;padding-top:4px;border-top:1px solid var(--border)">
+                         ${
+                           isRun
+                             ? `<button class="btn btn-sm" data-na-op="restart" data-id="${a.id}">重启</button>
+                                <button class="btn btn-sm btn-danger" data-na-op="stop" data-id="${a.id}">停止</button>`
+                             : `<button class="btn btn-sm btn-primary" data-na-op="start" data-id="${a.id}">启动</button>`
+                         }
+                         <button class="btn btn-sm" data-na-install="${a.id}">安装依赖</button>
+                         ${a.build_cmd ? `<button class="btn btn-sm" data-na-build="${a.id}">构建</button>` : ""}
+                         <button class="btn btn-sm" data-na-logs="${a.id}">日志</button>
+                         <button class="btn btn-sm" data-na-files="${a.id}">文件</button>
+                         <button class="btn btn-sm" data-na-term="${a.id}">终端</button>
+                         <button class="btn btn-sm" data-na-edit="${a.id}">编辑</button>
+                         <button class="btn btn-sm btn-danger" data-na-del="${a.id}">移除</button>
+                       </div>
+                     </div>
+                   `;
+                 })
+                 .join("")}
+             </div>`
+      }
+    `;
+
+    document.getElementById("nd-save-default").onclick = async () => {
+      const ver = document.getElementById("nd-default-ver").value;
+      try {
+        await api(`/api/users/${targetSlug()}/node/default-version`, {
+          method: "POST",
+          body: { version: ver },
+        });
+        toast(ver === "system" ? "已切换回系统默认 Node" : `已将默认 Node 切换为 v${ver}（新终端生效）`);
+        await viewNode(main);
+      } catch (err) {
+        toast(err.message, "err");
+      }
+    };
+
+    const emptyNew = document.getElementById("nd-empty-new");
+    if (emptyNew) {
+      emptyNew.onclick = () =>
+        openNodeAppModal({
+          runtime,
+          suggestedPort: overview.suggested_port,
+          portStart: overview.port_start,
+          portEnd: overview.port_end,
+          onSaved: () => viewNode(main),
+        });
+    }
+
+    bodyEl.querySelectorAll("[data-na-op]").forEach((btn) => {
+      btn.onclick = async () => {
+        const id = Number(btn.dataset.id);
+        const op = btn.dataset.naOp;
+        btn.disabled = true;
+        try {
+          await api(`/api/users/${targetSlug()}/node/apps/${id}/action`, {
+            method: "POST",
+            body: { op },
+          });
+          toast(`操作 ${op} 已完成`);
+          await viewNode(main);
+        } catch (err) {
+          toast(err.message, "err");
+          btn.disabled = false;
+        }
+      };
+    });
+
+    bodyEl.querySelectorAll("[data-na-install]").forEach((btn) => {
+      btn.onclick = async () => {
+        const appObj = apps.find((x) => x.id === Number(btn.dataset.naInstall));
+        try {
+          const res = await api(`/api/users/${targetSlug()}/node/apps/${appObj.id}/install`, {
+            method: "POST",
+          });
+          openJobModal(res.job_id, `安装依赖 · ${appObj.name} (${res.command})`, () => viewNode(main));
+        } catch (err) {
+          toast(err.message, "err");
+        }
+      };
+    });
+
+    bodyEl.querySelectorAll("[data-na-build]").forEach((btn) => {
+      btn.onclick = async () => {
+        const appObj = apps.find((x) => x.id === Number(btn.dataset.naBuild));
+        try {
+          const res = await api(`/api/users/${targetSlug()}/node/apps/${appObj.id}/build`, {
+            method: "POST",
+            body: { command: appObj.build_cmd },
+          });
+          openJobModal(res.job_id, `执行构建 · ${appObj.name}`, () => viewNode(main));
+        } catch (err) {
+          toast(err.message, "err");
+        }
+      };
+    });
+
+    bodyEl.querySelectorAll("[data-na-logs]").forEach((btn) => {
+      btn.onclick = () => {
+        const appObj = apps.find((x) => x.id === Number(btn.dataset.naLogs));
+        openSystemdLogsModal({
+          apiBase: "",
+          unit: appObj.unit_name,
+          scope: "user",
+          logsUrl: `/api/users/${targetSlug()}/node/apps/${appObj.id}/logs`,
+        });
+      };
+    });
+
+    bodyEl.querySelectorAll("[data-na-files]").forEach((btn) => {
+      btn.onclick = async () => {
+        const appObj = apps.find((x) => x.id === Number(btn.dataset.naFiles));
+        state.filesScope = "user";
+        state.filesPath = appObj.cwd;
+        state.filesSearchQuery = "";
+        await navigateTo("files");
+      };
+    });
+
+    bodyEl.querySelectorAll("[data-na-term]").forEach((btn) => {
+      btn.onclick = async () => {
+        const appObj = apps.find((x) => x.id === Number(btn.dataset.naTerm));
+        const sname = `node-${appObj.name.slice(0, 20)}-${Math.random().toString(36).slice(2, 5)}`;
+        try {
+          const res = await api(`/api/users/${targetSlug()}/terminal/sessions`, {
+            method: "POST",
+            body: { name: sname, cwd: appObj.cwd, command: "", keep_open: true },
+          });
+          state.terminalActiveSession = res.session?.id || sname;
+          await navigateTo("terminal");
+        } catch (err) {
+          toast(err.message, "err");
+        }
+      };
+    });
+
+    bodyEl.querySelectorAll("[data-na-route]").forEach((btn) => {
+      btn.onclick = () =>
+        openCreateRouteModal({
+          prefillPort: Number(btn.dataset.naRoute),
+          onCreated: () => viewNode(main),
+        });
+    });
+
+    bodyEl.querySelectorAll("[data-na-edit]").forEach((btn) => {
+      btn.onclick = () => {
+        const appObj = apps.find((x) => x.id === Number(btn.dataset.naEdit));
+        openNodeAppModal({
+          existingApp: appObj,
+          runtime,
+          suggestedPort: overview.suggested_port,
+          portStart: overview.port_start,
+          portEnd: overview.port_end,
+          onSaved: () => viewNode(main),
+        });
+      };
+    });
+
+    bodyEl.querySelectorAll("[data-na-del]").forEach((btn) => {
+      btn.onclick = async () => {
+        const appObj = apps.find((x) => x.id === Number(btn.dataset.naDel));
+        const ok = await confirmModal({
+          title: "移除 Node 应用托管",
+          message: `确认停止并移除应用 "${appObj.name}" 的托管服务？项目目录 ${appObj.cwd} 下的源代码不会被删除。`,
+          confirmText: "确认移除",
+          danger: true,
+        });
+        if (!ok) return;
+        try {
+          await api(`/api/users/${targetSlug()}/node/apps/${appObj.id}`, { method: "DELETE" });
+          toast(`已移除托管应用 ${appObj.name}`);
+          await viewNode(main);
+        } catch (err) {
+          toast(err.message, "err");
+        }
+      };
+    });
+  } else {
+    // Node.js Version Manager tab
+    const cachedList = adminVersions ? adminVersions.installed || [] : installedVers;
+    const upstream = adminVersions?.upstream || { ok: false, releases: [] };
+
+    bodyEl.innerHTML = `
+      <div class="card" style="margin-bottom:16px">
+        <div class="row-between" style="margin-bottom:12px;gap:8px;flex-wrap:wrap">
+          <div>
+            <h3 style="margin:0">宿主机已安装 Node.js 运行时</h3>
+            <div class="small muted">共享缓存目录：<span class="mono">${esc(adminVersions?.versions_dir || "数据盘共享缓存")}</span>（所有用户零重复拷贝复用）</div>
+          </div>
+          ${
+            isAdmin()
+              ? `<div class="row" style="gap:6px">
+                   <input id="nv-custom-ver" class="mono" placeholder="输入版本号如 22.14.0" style="width:185px" />
+                   <button class="btn btn-primary btn-sm" id="nv-install-custom">下载安装</button>
+                 </div>`
+              : ""
+          }
+        </div>
+
+        <div class="node-ver-grid">
+          <div class="node-ver-card ${runtime.default_version === "system" ? "active" : ""}">
+            <div class="row-between">
+              <strong class="mono">系统 Node${sysNode.version ? ` v${esc(sysNode.version)}` : ""}</strong>
+              ${runtime.default_version === "system" ? `<span class="badge badge-info">当前默认</span>` : `<span class="badge">系统内置</span>`}
+            </div>
+            <div class="small muted mono">npm ${esc(sysNode.npm_version || "-")} · ${esc(sysNode.path || "未安装")}</div>
+            <div class="row" style="margin-top:4px">
+              ${
+                runtime.default_version !== "system"
+                  ? `<button class="btn btn-sm" data-nv-use="system">设为我的默认</button>`
+                  : ""
+              }
+            </div>
+          </div>
+          ${cachedList
+            .map(
+              (v) => `
+                <div class="node-ver-card ${runtime.default_version === v.version ? "active" : ""}">
+                  <div class="row-between">
+                    <strong class="mono">v${esc(v.version)}</strong>
+                    ${runtime.default_version === v.version ? `<span class="badge badge-info">当前默认</span>` : `<span class="badge badge-success">已缓存</span>`}
+                  </div>
+                  <div class="small muted mono">${v.apps_using != null ? `${v.apps_using} 个托管应用使用` : v.bin_dir}</div>
+                  <div class="row" style="margin-top:4px;gap:6px">
+                    ${
+                      runtime.default_version !== v.version
+                        ? `<button class="btn btn-sm" data-nv-use="${esc(v.version)}">设为我的默认</button>`
+                        : ""
+                    }
+                    ${
+                      isAdmin()
+                        ? `<button class="btn btn-sm btn-danger" data-nv-rm="${esc(v.version)}">删除缓存</button>`
+                        : ""
+                    }
+                  </div>
+                </div>
+              `
+            )
+            .join("")}
+        </div>
+      </div>
+
+      ${
+        isAdmin()
+          ? `<div class="card">
+               <div class="row-between" style="margin-bottom:12px;gap:8px;flex-wrap:wrap">
+                 <div>
+                   <h3 style="margin:0">官方 Node.js 发行目录 (nodejs.org)</h3>
+                   <div class="small muted">当前主机架构：<span class="mono">linux-${esc(adminVersions?.arch || "arm64")}</span> · 下载自动执行 SHA-256 完整性校验</div>
+                 </div>
+                 <button class="btn btn-sm" id="nv-fetch-upstream">${upstream.releases?.length ? "刷新官方清单" : "获取官方 LTS / 最新版本"}</button>
+               </div>
+               ${
+                 upstream.releases?.length
+                   ? `<div class="node-ver-grid">
+                        ${upstream.releases
+                          .map(
+                            (r) => `
+                              <div class="node-ver-card">
+                                <div class="row-between">
+                                  <strong class="mono">v${esc(r.version)}</strong>
+                                  ${r.lts ? `<span class="badge badge-success">LTS · ${esc(r.lts)}</span>` : `<span class="badge">Current</span>`}
+                                </div>
+                                <div class="small muted mono">npm ${esc(r.npm || "-")} · ${esc(r.date || "")}</div>
+                                <div class="row" style="margin-top:4px">
+                                  ${
+                                    r.installed
+                                      ? `<span class="badge badge-info">已安装</span>`
+                                      : `<button class="btn btn-sm btn-primary" data-nv-dl="${esc(r.version)}">下载并安装</button>`
+                                  }
+                                </div>
+                              </div>
+                            `
+                          )
+                          .join("")}
+                      </div>`
+                   : `<div class="small muted">${upstream.error ? `获取失败：${esc(upstream.error)}` : "点击右上角「获取官方 LTS / 最新版本」浏览可一键安装的 Node.js 发行版，或在上方直接输入任意版本号安装。"}</div>`
+               }
+             </div>`
+          : ""
+      }
+    `;
+
+    bodyEl.querySelectorAll("[data-nv-use]").forEach((btn) => {
+      btn.onclick = async () => {
+        const ver = btn.dataset.nvUse;
+        try {
+          await api(`/api/users/${targetSlug()}/node/default-version`, {
+            method: "POST",
+            body: { version: ver },
+          });
+          toast(ver === "system" ? "已切换为系统默认 Node" : `已切换默认 Node 为 v${ver}`);
+          await viewNode(main);
+        } catch (err) {
+          toast(err.message, "err");
+        }
+      };
+    });
+
+    const installVersion = async (ver) => {
+      try {
+        const res = await api("/api/admin/node/versions/install", {
+          method: "POST",
+          body: { version: ver },
+        });
+        openJobModal(res.job_id, `安装 Node.js v${res.version}`, () =>
+          viewNode(main, { checkUpstream: true })
+        );
+      } catch (err) {
+        toast(err.message, "err");
+      }
+    };
+
+    const customBtn = document.getElementById("nv-install-custom");
+    if (customBtn) {
+      customBtn.onclick = () => {
+        const v = document.getElementById("nv-custom-ver").value.trim();
+        if (!v) return toast("请输入版本号，如 22.14.0", "err");
+        installVersion(v);
+      };
+    }
+    bodyEl.querySelectorAll("[data-nv-dl]").forEach((btn) => {
+      btn.onclick = () => installVersion(btn.dataset.nvDl);
+    });
+    const fetchBtn = document.getElementById("nv-fetch-upstream");
+    if (fetchBtn) {
+      fetchBtn.onclick = () => viewNode(main, { checkUpstream: true, forceUpstream: true });
+    }
+    bodyEl.querySelectorAll("[data-nv-rm]").forEach((btn) => {
+      btn.onclick = async () => {
+        const ver = btn.dataset.nvRm;
+        const ok = await confirmModal({
+          title: "删除 Node 版本缓存",
+          message: `确认从共享缓存删除 Node.js v${ver}？`,
+          confirmText: "确认删除",
+          danger: true,
+        });
+        if (!ok) return;
+        try {
+          await api(`/api/admin/node/versions/${encodeURIComponent(ver)}`, { method: "DELETE" });
+          toast(`已删除 Node.js v${ver}`);
+          await viewNode(main, { checkUpstream: Boolean(upstream.releases?.length) });
+        } catch (err) {
+          toast(err.message, "err");
+        }
+      };
+    });
+  }
+
+  main.querySelectorAll("[data-ntab]").forEach((btn) => {
+    btn.onclick = async () => {
+      state.nodeTab = btn.dataset.ntab;
+      await viewNode(main, { checkUpstream: state.nodeTab === "versions" });
+    };
+  });
+  document.getElementById("nd-refresh").onclick = () => viewNode(main);
+  document.getElementById("nd-new-app").onclick = () =>
+    openNodeAppModal({
+      runtime,
+      suggestedPort: overview.suggested_port,
+      portStart: overview.port_start,
+      portEnd: overview.port_end,
+      onSaved: () => viewNode(main),
+    });
+
+  if (state.nodePrefillCwd) {
+    const prefill = state.nodePrefillCwd;
+    state.nodePrefillCwd = "";
+    openNodeAppModal({
+      runtime,
+      suggestedPort: overview.suggested_port,
+      portStart: overview.port_start,
+      portEnd: overview.port_end,
+      prefillCwd: prefill,
+      onSaved: () => viewNode(main),
+    });
+  }
 }
 
 /* Boot */

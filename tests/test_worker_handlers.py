@@ -8,8 +8,10 @@ from worker.config import WorkerConfig
 from worker import (
     handlers_agy,
     handlers_docker,
+    handlers_files,
     handlers_metrics,
     handlers_nginx,
+    handlers_node,
     handlers_screen,
     handlers_ssh,
     handlers_systemd,
@@ -919,3 +921,216 @@ def test_systemd_handlers_user_and_system_guardrails(tmp_path, monkeypatch):
         cfg, scope="system", unit="ssh.service", op="restart"
     )
     assert r_ssh["ok"] is True
+
+
+def test_node_handlers_versions_inspect_and_app_lifecycle(tmp_path, monkeypatch):
+    home_alice = tmp_path / "home" / "alice"
+    proj_dir = home_alice / "webapp"
+    proj_dir.mkdir(parents=True)
+    (proj_dir / "package.json").write_text(
+        '{"name":"@demo/WebApp","version":"1.2.0","scripts":{"start":"node server.js","build":"vite build"},"engines":{"node":">=20"}}',
+        encoding="utf-8",
+    )
+    (proj_dir / "pnpm-lock.yaml").write_text("lockfileVersion: '9.0'\n", encoding="utf-8")
+
+    node_cache = tmp_path / "node-versions"
+    v22_bin = node_cache / "22.14.0" / "bin"
+    v22_bin.mkdir(parents=True)
+    (v22_bin / "node").write_text("#!/bin/sh\necho v22.14.0\n", encoding="utf-8")
+    os.chmod(v22_bin / "node", 0o755)
+    (v22_bin / "npm").write_text("#!/bin/sh\necho 10.9.0\n", encoding="utf-8")
+    os.chmod(v22_bin / "npm", 0o755)
+
+    fake_pw = type(
+        "PW",
+        (),
+        {
+            "pw_name": "alice",
+            "pw_uid": 10012,
+            "pw_gid": 10012,
+            "pw_dir": str(home_alice),
+            "pw_shell": "/bin/bash",
+        },
+    )()
+    monkeypatch.setattr(handlers_node.pwd, "getpwnam", lambda name: fake_pw)
+    monkeypatch.setattr(handlers_systemd.pwd, "getpwnam", lambda name: fake_pw)
+
+    calls = []
+
+    def runner(argv, **kw):
+        calls.append(list(argv))
+        if argv[-1] == "-v":
+            return subprocess.CompletedProcess(argv, 0, "v20.19.2\n", "")
+        if "show" in argv:
+            return subprocess.CompletedProcess(
+                argv,
+                0,
+                f"Id=upanel-node-webapp.service\nActiveState=active\nSubState=running\nMainPID=3210\nFragmentPath={home_alice / '.config/systemd/user/upanel-node-webapp.service'}\nTransient=no\n",
+                "",
+            )
+        return subprocess.CompletedProcess(argv, 0, "installed ok\n", "")
+
+    cfg = _make_cfg(tmp_path, runner=runner)
+    cfg.node_versions_dir = str(node_cache)
+
+    # Cached versions list & user .bashrc default switching
+    vlist = handlers_node.node_versions_list(cfg)
+    assert [v["version"] for v in vlist["installed"]] == ["22.14.0"]
+
+    st = handlers_node.node_user_set_default(cfg, "alice", "22.14.0")
+    assert st["default_version"] == "22.14.0"
+    assert str(v22_bin) in (home_alice / ".bashrc").read_text(encoding="utf-8")
+
+    st_sys = handlers_node.node_user_set_default(cfg, "alice", "system")
+    assert st_sys["default_version"] == "system"
+    assert "UPANEL_NODE_VERSION" not in (home_alice / ".bashrc").read_text(encoding="utf-8")
+
+    # Project directory auto-inspection
+    insp = handlers_node.node_inspect_dir(cfg, "alice", "~/webapp")
+    assert insp["has_package_json"] is True
+    assert insp["detected_pm"] == "pnpm"
+    assert insp["suggested_name"] == "webapp"
+    assert insp["suggested_start_cmd"] == "pnpm run start"
+    assert insp["suggested_build_cmd"] == "pnpm run build"
+
+    # Sync hosted Node app into user systemd unit
+    synced = handlers_node.node_app_sync(
+        cfg,
+        {
+            "username": "alice",
+            "name": "webapp",
+            "cwd": str(proj_dir),
+            "node_version": "22.14.0",
+            "start_cmd": "node server.js",
+            "port": 20010,
+            "env": {"APP_KEY": "demo"},
+            "auto_start": True,
+            "start_now": True,
+        },
+    )
+    unit_file = home_alice / ".config" / "systemd" / "user" / "upanel-node-webapp.service"
+    assert unit_file.is_file()
+    unit_text = unit_file.read_text(encoding="utf-8")
+    assert str(v22_bin) in unit_text
+    assert 'Environment="PORT=20010"' in unit_text
+    assert 'Environment="APP_KEY=demo"' in unit_text
+    assert "ExecStart=/bin/bash -lc 'node server.js'" in unit_text
+
+    # Batch status, run_cmd, and guardrails on non-managed units
+    batch = handlers_node.node_app_status_batch(cfg, "alice", ["upanel-node-webapp.service"])
+    assert batch["statuses"]["upanel-node-webapp.service"]["main_pid"] == 3210
+
+    rcmd = handlers_node.node_app_run_cmd(
+        cfg, username="alice", cwd=str(proj_dir), node_version="22.14.0", command="npm install"
+    )
+    assert rcmd["ok"] is True
+
+    with pytest.raises(ValidationError):
+        handlers_node.node_app_action(cfg, "alice", "docker.service", "stop")
+
+    deleted = handlers_node.node_app_delete(cfg, "alice", "upanel-node-webapp.service")
+    assert deleted["deleted"] is True
+    assert not unit_file.exists()
+
+    removed = handlers_node.node_versions_remove(cfg, "22.14.0")
+    assert removed["removed"] is True
+    assert removed["installed"] == []
+
+
+def test_files_handlers_user_jail_archive_upload_and_guardrails(tmp_path, monkeypatch):
+    import zipfile
+
+    home_alice = tmp_path / "home" / "alice"
+    home_alice.mkdir(parents=True)
+    outside = tmp_path / "secret.txt"
+    outside.write_text("top-secret", encoding="utf-8")
+    os.symlink(str(outside), str(home_alice / "escape_link"))
+
+    fake_pw = type(
+        "PW",
+        (),
+        {
+            "pw_name": "alice",
+            "pw_uid": 10013,
+            "pw_gid": 10013,
+            "pw_dir": str(home_alice),
+            "pw_shell": "/bin/bash",
+        },
+    )()
+    monkeypatch.setattr(handlers_files.pwd, "getpwnam", lambda name: fake_pw)
+
+    cfg = _make_cfg(tmp_path)
+
+    # Path traversal and symlink escape must be rejected in user scope
+    with pytest.raises(ValidationError):
+        handlers_files.files_read(cfg, scope="user", username="alice", path="../secret.txt")
+    with pytest.raises(ValidationError):
+        handlers_files.files_read(cfg, scope="user", username="alice", path="escape_link")
+
+    # CRUD: mkdir, touch, write, read, chmod, copy, rename, search
+    handlers_files.files_mkdir(cfg, scope="user", username="alice", parent_path="", name="src")
+    handlers_files.files_touch(cfg, scope="user", username="alice", parent_path="src", name="app.js")
+    handlers_files.files_write(
+        cfg, scope="user", username="alice", path="src/app.js", content="console.log('hi');\n"
+    )
+    rd = handlers_files.files_read(cfg, scope="user", username="alice", path="src/app.js")
+    assert rd["content"] == "console.log('hi');\n"
+    assert rd["is_binary"] is False
+
+    ch = handlers_files.files_chmod(cfg, scope="user", username="alice", path="src/app.js", mode="0755")
+    assert ch["mode_octal"] == "0755"
+
+    handlers_files.files_copy(cfg, scope="user", username="alice", src_path="src/app.js", dst_path="src/app2.js")
+    handlers_files.files_rename(cfg, scope="user", username="alice", src_path="src/app2.js", dst_path="src/renamed.js")
+    srch = handlers_files.files_search(cfg, scope="user", username="alice", path="", query="renamed")
+    assert [e["name"] for e in srch["entries"]] == ["renamed.js"]
+
+    # Compress & extract roundtrip
+    comp = handlers_files.files_compress(
+        cfg,
+        scope="user",
+        username="alice",
+        paths=["src"],
+        dest_dir="",
+        archive_name="bundle",
+        fmt="zip",
+    )
+    assert comp["path"].endswith("bundle.zip")
+    ext = handlers_files.files_extract(
+        cfg, scope="user", username="alice", archive_path="bundle.zip", dest_dir="unpacked"
+    )
+    assert ext["extracted"] is True
+    assert (home_alice / "unpacked" / "src" / "app.js").is_file()
+
+    # Zip-Slip malicious archive must be rejected
+    evil_zip = home_alice / "evil.zip"
+    with zipfile.ZipFile(evil_zip, "w") as zf:
+        zf.writestr("../../pwned.txt", "boom")
+    with pytest.raises(ValidationError):
+        handlers_files.files_extract(cfg, scope="user", username="alice", archive_path="evil.zip")
+
+    # Chunked upload & chunked download roundtrip
+    up = handlers_files.files_upload_begin(
+        cfg, scope="user", username="alice", dir_path="src", filename="blob.bin"
+    )
+    payload = b"\x00\x01\x02hello-chunk-data"
+    handlers_files.files_upload_chunk(
+        cfg, upload_id=up["upload_id"], data_b64=base64.b64encode(payload[:6]).decode("ascii")
+    )
+    handlers_files.files_upload_chunk(
+        cfg, upload_id=up["upload_id"], data_b64=base64.b64encode(payload[6:]).decode("ascii")
+    )
+    fin = handlers_files.files_upload_finish(cfg, upload_id=up["upload_id"])
+    assert fin["size"] == len(payload)
+
+    chk = handlers_files.files_read_chunk(
+        cfg, scope="user", username="alice", path="src/blob.bin", offset=0, length=1024
+    )
+    assert base64.b64decode(chk["data_b64"]) == payload
+    assert chk["eof"] is True
+
+    # System scope guardrails protect critical system paths
+    with pytest.raises(ValidationError):
+        handlers_files.files_delete(cfg, scope="system", paths=["/etc"])
+    with pytest.raises(ValidationError):
+        handlers_files.files_read(cfg, scope="system", path="/proc/version")

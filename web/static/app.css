@@ -725,12 +725,12 @@ html.theme-anim *::after {
 }
 
 .sb-header {
-  height: 42px;
+  height: 44px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 10px;
+  margin-bottom: 4px;
   flex-shrink: 0;
 }
 
@@ -739,7 +739,7 @@ html.theme-anim *::after {
   align-items: center;
   gap: 11px;
   min-width: 0;
-  margin-left: 4px;
+  margin-left: 3px;
   cursor: pointer;
   border-radius: 12px;
 }
@@ -751,6 +751,7 @@ html.theme-anim *::after {
 .sb-brand-text {
   display: flex;
   flex-direction: column;
+  gap: 1px;
   min-width: 0;
   line-height: 1.2;
 }
@@ -765,7 +766,7 @@ html.theme-anim *::after {
   font-size: 11px;
   color: var(--muted);
   white-space: nowrap;
-  max-width: 140px;
+  max-width: 150px;
 }
 
 .sb-icon-btn {
@@ -807,19 +808,23 @@ html.theme-anim *::after {
 .bento-shell.sb-pinned .sb-pin-btn svg { transform: rotate(-30deg); }
 .bento-shell.sb-pinned .sb-pin-btn:hover { background: var(--primary); color: var(--primary-fg); }
 
+/* ---- Navigation list ---- */
 .sb-nav {
   position: relative;
   flex: 1;
   min-height: 0;
   margin: 0 -12px;
-  padding: 2px 12px 6px;
+  padding: 4px 12px 10px;
   overflow-y: auto;
   overflow-x: hidden;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
   scrollbar-width: none;
   -ms-overflow-style: none;
+  /* soft edges when the list scrolls under header / account card */
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 8px, #000 calc(100% - 14px), transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 8px, #000 calc(100% - 14px), transparent 100%);
 }
 .sb-nav::-webkit-scrollbar { display: none; }
 
@@ -856,29 +861,31 @@ html.theme-anim *::after {
 
 .nav-group-label {
   position: relative;
-  height: 26px;
+  height: 30px;
   display: flex;
   align-items: flex-end;
-  font-size: 10.5px;
-  font-weight: 650;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--faint);
-  padding: 0 12px 5px;
+  padding: 0 12px 7px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  color: var(--muted);
   white-space: nowrap;
   flex-shrink: 0;
 }
-.nav-group-label:first-child { height: 20px; }
-.nav-btn + .nav-group-label { margin-top: 10px; }
+.nav-group-label > span { opacity: 0.85; }
+.nav-group-label:first-child { height: 22px; }
+.nav-btn + .nav-group-label { margin-top: 6px; }
 
 .bento-shell.sb-floating:not(.sb-float-open) .nav-group-label::after {
   content: "";
   position: absolute;
-  left: 12px;
-  right: 12px;
-  bottom: 10px;
+  left: 10px;
+  right: 10px;
+  bottom: 12px;
   height: 1px;
-  background: var(--border);
+  background: var(--border-strong);
+  opacity: 0.7;
 }
 .bento-shell.sb-floating:not(.sb-float-open) .nav-group-label:first-child::after { display: none; }
 
@@ -890,13 +897,14 @@ html.theme-anim *::after {
   text-align: left;
   width: 100%;
   height: 36px;
-  padding: 0 12px;
+  padding: 0 10px 0 11px;
   border-radius: 10px;
   cursor: pointer;
   font-family: inherit;
   font-size: 13.5px;
-  font-weight: 520;
-  letter-spacing: -0.005em;
+  font-weight: 500;
+  letter-spacing: 0;
+  line-height: 1;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -906,86 +914,59 @@ html.theme-anim *::after {
   z-index: 1;
   transition: background var(--dur-fast) ease, color var(--dur-fast) ease;
 }
+.nav-btn > .sb-fade {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .nav-btn svg {
   width: 19px;
   height: 19px;
   flex-shrink: 0;
-  opacity: 0.72;
+  opacity: 0.68;
   transition: opacity var(--dur-fast) ease, transform 0.3s var(--ease-spring), color var(--dur-fast) ease;
 }
 .nav-btn:hover { background: var(--surface-2); color: var(--text); }
 .nav-btn:hover svg { opacity: 1; transform: scale(1.06); }
 .nav-btn:active svg { transform: scale(0.94); }
 
-.nav-btn.active { color: var(--primary); font-weight: 620; }
+.nav-btn.active { color: var(--primary); font-weight: 600; }
 .nav-btn.active svg { opacity: 1; }
 .sb-nav.has-indicator .nav-btn.active,
 .sb-nav.has-indicator .nav-btn.active:hover { background: transparent; }
 .sb-nav:not(.has-indicator) .nav-btn.active { background: var(--primary-soft); }
 
+/* ---- Account card (profile + utilities) ---- */
 .sb-bottom {
   margin-top: 6px;
-  padding-top: 8px;
-  border-top: 1px solid var(--border);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
   flex-shrink: 0;
 }
 
-.sb-footer {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px;
-  flex-shrink: 0;
+.sb-account {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 4px;
+  transition: background 0.3s var(--ease-out), border-color 0.3s var(--ease-out), box-shadow 0.3s var(--ease-out);
 }
-.bento-shell.sb-floating:not(.sb-float-open) .sb-footer { flex-direction: column; gap: 2px; }
-
-.sb-util-btn {
-  appearance: none;
-  border: none;
-  background: transparent;
-  color: var(--muted);
-  height: 32px;
-  width: 100%;
-  max-width: 52px;
-  border-radius: 9px;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  transition: background var(--dur-fast) ease, color var(--dur-fast) ease, transform var(--dur-fast) var(--ease-out);
-}
-.bento-shell.sb-floating:not(.sb-float-open) .sb-util-btn { width: 40px; height: 30px; }
-.sb-util-btn svg { width: 17px; height: 17px; transition: transform 0.4s var(--ease-spring); }
-.sb-util-btn:hover { background: var(--surface-2); color: var(--text); }
-.sb-util-btn:active { transform: scale(0.9); }
-#sb-refresh:hover svg,
-#m-refresh:hover svg { transform: rotate(150deg); }
-#sb-theme:hover svg,
-#m-theme:hover svg { transform: rotate(-20deg) scale(1.08); }
-.sb-util-btn.danger:hover { background: var(--danger-soft); color: var(--danger); }
 
 .sb-profile {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 8px 4px 2px;
-  border-top: 1px solid var(--border);
-  flex-shrink: 0;
-  min-height: 48px;
+  padding-right: 6px;
+  min-height: 34px;
 }
 
 .avatar-squircle {
-  width: 34px;
-  height: 34px;
-  border-radius: 11px;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
   background: linear-gradient(140deg, var(--primary-soft-2), var(--primary-soft));
   color: var(--primary);
   font-weight: 750;
-  font-size: 14px;
+  font-size: 13.5px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -999,47 +980,123 @@ html.theme-anim *::after {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
 }
 .sb-profile-top {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 6px;
   min-width: 0;
 }
-.sb-profile-top .badge { font-size: 10.5px; padding: 1px 7px; }
-.sb-profile-name { font-weight: 700; font-size: 13px; color: var(--text); }
-.sb-profile-sub { font-size: 11px; color: var(--muted); white-space: nowrap; }
-
-@media (max-height: 940px) and (min-width: 901px) {
-  .app-sidebar { padding: 10px 12px; }
-  .sb-header { height: 38px; margin-bottom: 6px; }
-  .nav-group-label { height: 22px; padding-bottom: 4px; }
-  .nav-btn,
-  .nav-indicator { height: 33px; }
-  .nav-btn + .nav-group-label { margin-top: 6px; }
-  .bento-shell.sb-floating:not(.sb-float-open) .sb-util-btn { height: 27px; }
+.sb-profile-top .badge {
+  flex-shrink: 0;
+  margin-left: auto;
+  font-size: 10px;
+  line-height: 1.5;
+  padding: 0 6px;
+}
+.sb-profile-name {
+  min-width: 0;
+  font-weight: 650;
+  font-size: 12.5px;
+  line-height: 1.2;
+  color: var(--text);
+}
+.sb-profile-sub {
+  font-size: 11px;
+  line-height: 1.2;
+  color: var(--muted);
+  white-space: nowrap;
 }
 
-@media (max-height: 760px) and (min-width: 901px) {
-  .app-sidebar { padding: 8px 12px; }
-  .sb-header { height: 34px; margin-bottom: 2px; }
-  .brand-mark { width: 30px; height: 30px; font-size: 13.5px; border-radius: 9px; }
-  .sb-nav { gap: 1px; padding: 1px 12px; }
-  .nav-group-label { height: 18px; padding-bottom: 2px; font-size: 10px; }
-  .nav-group-label:first-child { height: 14px; }
+/* Utilities collapse away (height + fade) when the sidebar is a rail */
+.sb-tools {
+  display: grid;
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transition: grid-template-rows 0.4s var(--ease-out), opacity 0.25s ease 0.08s;
+}
+
+.sb-footer {
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.sb-tools > .sb-footer {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+
+.sb-util-btn {
+  appearance: none;
+  flex: 1;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  height: 30px;
+  min-width: 0;
+  border-radius: 9px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition:
+    background var(--dur-fast) ease,
+    color var(--dur-fast) ease,
+    box-shadow var(--dur-fast) ease,
+    transform var(--dur-fast) var(--ease-out);
+}
+.sb-util-btn svg { width: 16px; height: 16px; transition: transform 0.4s var(--ease-spring); }
+.sb-util-btn:hover { background: var(--surface); color: var(--text); box-shadow: var(--shadow-sm), 0 0 0 1px var(--border); }
+.sb-util-btn:active { transform: scale(0.9); }
+#sb-refresh:hover svg,
+#m-refresh:hover svg { transform: rotate(150deg); }
+#sb-theme:hover svg,
+#m-theme:hover svg { transform: rotate(-20deg) scale(1.08); }
+.sb-util-btn.danger:hover { background: var(--danger-soft); color: var(--danger); box-shadow: none; }
+
+.bento-shell.sb-floating:not(.sb-float-open) .sb-account {
+  background: transparent;
+  border-color: transparent;
+}
+.bento-shell.sb-floating:not(.sb-float-open) .sb-tools {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 0.3s var(--ease-out), opacity 0.12s ease;
+}
+
+/* ---- Short viewports: tighten vertical rhythm ---- */
+@media (max-height: 940px) and (min-width: 901px) {
+  .app-sidebar { padding: 10px 12px; }
+  .sb-header { height: 40px; margin-bottom: 2px; }
+  .nav-group-label { height: 26px; padding-bottom: 6px; }
+  .nav-group-label:first-child { height: 20px; }
   .nav-btn,
-  .nav-indicator { height: 29px; }
-  .nav-btn { font-size: 12.5px; border-radius: 8px; }
-  .nav-indicator { border-radius: 8px; }
-  .nav-btn svg { width: 17px; height: 17px; }
+  .nav-indicator { height: 34px; }
   .nav-btn + .nav-group-label { margin-top: 4px; }
-  .sb-bottom { margin-top: 3px; padding-top: 5px; gap: 4px; }
-  .bento-shell.sb-floating:not(.sb-float-open) .sb-footer { gap: 1px; }
-  .bento-shell.sb-floating:not(.sb-float-open) .sb-util-btn { height: 24px; }
-  .sb-profile { padding: 5px 4px 1px; min-height: 38px; }
-  .avatar-squircle { width: 30px; height: 30px; border-radius: 9px; font-size: 13px; }
+}
+
+@media (max-height: 780px) and (min-width: 901px) {
+  .app-sidebar { padding: 8px 12px; }
+  .sb-header { height: 34px; }
+  .brand-mark { width: 30px; height: 30px; font-size: 13.5px; border-radius: 9px; }
+  .sb-brand { margin-left: 5px; }
+  .sb-nav { padding-top: 2px; padding-bottom: 6px; }
+  .nav-group-label { height: 20px; padding-bottom: 4px; font-size: 10.5px; }
+  .nav-group-label:first-child { height: 16px; }
+  .nav-btn,
+  .nav-indicator { height: 29px; border-radius: 8px; }
+  .nav-btn { font-size: 12.5px; }
+  .nav-btn svg { width: 17px; height: 17px; }
+  .nav-btn + .nav-group-label { margin-top: 2px; }
+  .sb-bottom { margin-top: 4px; }
+  .sb-account { padding: 3px; border-radius: 12px; }
+  .sb-profile { min-height: 30px; }
+  .avatar-squircle { width: 30px; height: 30px; border-radius: 9px; font-size: 12.5px; }
+  .sb-util-btn { height: 26px; }
 }
 
 .shell-content {
@@ -1108,8 +1165,12 @@ html.theme-anim *::after {
     pointer-events: auto;
   }
   .bento-shell.sb-floating:not(.sb-float-open) .nav-group-label::after { display: none; }
-  .bento-shell.sb-floating:not(.sb-float-open) .sb-footer { flex-direction: row; }
-  .bento-shell.sb-floating:not(.sb-float-open) .sb-util-btn { width: 100%; height: 34px; }
+  .bento-shell.sb-floating:not(.sb-float-open) .sb-account {
+    background: var(--surface-2);
+    border-color: var(--border);
+  }
+  .bento-shell.sb-floating:not(.sb-float-open) .sb-tools { grid-template-rows: 1fr; opacity: 1; }
+  .sb-util-btn { height: 34px; }
 
   .bento-shell.sb-mobile-open .app-sidebar {
     transform: translateX(0);

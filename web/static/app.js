@@ -1090,20 +1090,24 @@ async function renderShell() {
         </nav>
 
         <div class="sb-bottom">
-          <div class="sb-footer">
-            <button class="sb-util-btn" id="sb-refresh" title="刷新当前页面" aria-label="刷新当前页面">${ICONS.refresh}</button>
-            <button class="sb-util-btn" id="sb-theme" title="切换明暗主题" aria-label="切换明暗主题">${themeIcon()}</button>
-            <button class="sb-util-btn" id="sb-chpw" title="修改密码" aria-label="修改密码">${ICONS.lock}</button>
-            <button class="sb-util-btn danger" id="sb-logout" title="退出登录" aria-label="退出登录">${ICONS.logout}</button>
-          </div>
-          <div class="sb-profile">
-            <span class="avatar-squircle" title="${esc(activeUser.username)}">${esc((activeUser.username || "u").slice(0, 1))}</span>
-            <div class="sb-fade sb-profile-meta">
-              <div class="sb-profile-top">
-                <span class="mono sb-profile-name truncate">${esc(activeUser.username)}</span>
-                ${roleBadge(activeUser.role)}
+          <div class="sb-account">
+            <div class="sb-profile">
+              <span class="avatar-squircle" title="${esc(activeUser.username)}">${esc((activeUser.username || "u").slice(0, 1))}</span>
+              <div class="sb-fade sb-profile-meta">
+                <div class="sb-profile-top">
+                  <span class="mono sb-profile-name truncate" title="${esc(activeUser.username)}">${esc(activeUser.username)}</span>
+                  ${roleBadge(activeUser.role)}
+                </div>
+                <div class="sb-profile-sub mono tabular truncate">端口 ${esc(portRangeText)}</div>
               </div>
-              <div class="sb-profile-sub mono tabular">端口 ${esc(portRangeText)}</div>
+            </div>
+            <div class="sb-tools">
+              <div class="sb-footer">
+                <button class="sb-util-btn" id="sb-refresh" title="刷新当前页面" aria-label="刷新当前页面">${ICONS.refresh}</button>
+                <button class="sb-util-btn" id="sb-theme" title="切换明暗主题" aria-label="切换明暗主题">${themeIcon()}</button>
+                <button class="sb-util-btn" id="sb-chpw" title="修改密码" aria-label="修改密码">${ICONS.lock}</button>
+                <button class="sb-util-btn danger" id="sb-logout" title="退出登录" aria-label="退出登录">${ICONS.logout}</button>
+              </div>
             </div>
           </div>
         </div>

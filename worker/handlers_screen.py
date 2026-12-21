@@ -58,6 +58,9 @@ def _user_env(pw: pwd.struct_passwd) -> dict[str, str]:
         "XDG_RUNTIME_DIR": runtime_dir,
         "DBUS_SESSION_BUS_ADDRESS": f"unix:path={runtime_dir}/bus",
         "DOCKER_HOST": f"unix://{runtime_dir}/docker.sock",
+        # Signal headless remote session so agy uses its file-backed token store
+        # consistently with SSH logins instead of querying org.freedesktop.secrets.
+        "SSH_CONNECTION": "127.0.0.1 1 127.0.0.1 22",
         "PATH": f"{pw.pw_dir}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
     }
 
@@ -375,6 +378,7 @@ def screen_create(
             f"--setenv=LANG={env['LANG']}",
             f"--setenv=LC_ALL={env['LC_ALL']}",
             f"--setenv=DOCKER_HOST={env['DOCKER_HOST']}",
+            f"--setenv=SSH_CONNECTION={env['SSH_CONNECTION']}",
             f"--setenv=PATH={env['PATH']}",
         ]
         if init_cmd and keep_open:

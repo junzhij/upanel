@@ -695,6 +695,17 @@ def test_screen_handlers_lifecycle(tmp_path, monkeypatch):
     )
     assert created["created"] is True
     assert created["session"]["id"] == "4300.dev"
+    create_calls = [c for c in calls if "-dmS" in c]
+    assert create_calls
+    assert "SSH_CONNECTION=127.0.0.1 1 127.0.0.1 22" in create_calls[-1]
+
+    # Also verify systemd-run --user path forwards SSH_CONNECTION via --setenv
+    monkeypatch.setattr(handlers_screen, "_ensure_user_systemd_ready", lambda *a, **k: True)
+    monkeypatch.setattr(handlers_screen.shutil, "which", lambda name, *a, **k: f"/usr/bin/{name}")
+    created_sd = handlers_screen.screen_create(cfg, "alice", "sddev", cwd="~")
+    assert created_sd["created"] is True
+    sd_calls = [c for c in calls if "--setenv=SSH_CONNECTION=127.0.0.1 1 127.0.0.1 22" in c]
+    assert sd_calls
 
     sent = handlers_screen.screen_send(cfg, "alice", "4300.dev", "echo hi", append_enter=True)
     assert sent["sent"] is True

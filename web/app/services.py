@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import sqlite3
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -114,6 +115,20 @@ def get_route_with_domain(
     ).fetchone()
 
 
+def parse_json_str_list(raw: Any) -> list[str]:
+    if isinstance(raw, list):
+        return [str(x) for x in raw if isinstance(x, str) and x.strip()]
+    if not raw or not isinstance(raw, str):
+        return []
+    try:
+        parsed = json.loads(raw)
+        if isinstance(parsed, list):
+            return [str(x) for x in parsed if isinstance(x, str) and x.strip()]
+    except (ValueError, TypeError):
+        pass
+    return []
+
+
 def route_to_worker_payload(row: sqlite3.Row) -> dict[str, Any]:
     effective_enabled = bool(row["enabled"]) and row["owner_status"] in ("active", "pending")
     if row["kind"] == "subdomain":
@@ -122,6 +137,7 @@ def route_to_worker_payload(row: sqlite3.Row) -> dict[str, Any]:
         tls_enabled = bool(row["tls_enabled"]) and row["base_tls_mode"] == "cf_origin"
     else:
         tls_enabled = bool(row["tls_enabled"]) and row["cert_status"] == "issued"
+    keys = row.keys()
     return {
         "id": int(row["id"]),
         "kind": row["kind"],
@@ -132,17 +148,21 @@ def route_to_worker_payload(row: sqlite3.Row) -> dict[str, Any]:
         "client_max_body": row["client_max_body"],
         "tls_enabled": tls_enabled,
         "enabled": effective_enabled,
+        "sso_enabled": bool(row["sso_enabled"]) if "sso_enabled" in keys else False,
     }
 
 
-def serialize_route(row: sqlite3.Row) -> dict[str, Any]:
+def serialize_route(
+    row: sqlite3.Row, *, sso_active_sessions: int = 0
+) -> dict[str, Any]:
+    keys = row.keys()
     return {
         "id": row["id"],
         "user_id": row["user_id"],
         "kind": row["kind"],
         "base_domain_id": row["base_domain_id"],
-        "base_domain": row["base_domain"] if "base_domain" in row.keys() else None,
-        "base_tls_mode": row["base_tls_mode"] if "base_tls_mode" in row.keys() else None,
+        "base_domain": row["base_domain"] if "base_domain" in keys else None,
+        "base_tls_mode": row["base_tls_mode"] if "base_tls_mode" in keys else None,
         "subdomain_label": row["subdomain_label"],
         "fqdn": row["fqdn"],
         "target_port": row["target_port"],
@@ -152,6 +172,11 @@ def serialize_route(row: sqlite3.Row) -> dict[str, Any]:
         "cert_status": row["cert_status"],
         "cert_expires_at": row["cert_expires_at"],
         "enabled": bool(row["enabled"]),
+        "sso_enabled": bool(row["sso_enabled"]) if "sso_enabled" in keys else False,
+        "sso_mode": str(row["sso_mode"] or "owner_or_admin") if "sso_mode" in keys else "owner_or_admin",
+        "sso_allowed_users": parse_json_str_list(row["sso_allowed_users"]) if "sso_allowed_users" in keys else [],
+        "sso_bypass_paths": parse_json_str_list(row["sso_bypass_paths"]) if "sso_bypass_paths" in keys else [],
+        "sso_active_sessions": int(sso_active_sessions),
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
     }

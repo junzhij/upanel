@@ -28,6 +28,8 @@ class Settings:
     certs_dir: str = "/etc/upanel/certs"
     ssh_host: str = ""
     cookie_name: str = "upanel_session"
+    sso_cookie_name: str = "upanel_proxy_sso"
+    sso_ticket_ttl_sec: int = 60
     cookie_secure: bool = True
     session_ttl_hours: int = 168
     activation_ttl_hours: int = 24
@@ -67,10 +69,12 @@ class Settings:
             port_block_size=int(os.environ.get("UPANEL_PORT_BLOCK_SIZE", "100")),
         )
 
-    def build_activation_url(self, token: str, *, https_hint: bool = True) -> str:
+    def build_portal_base_url(self, *, https_hint: bool = True) -> str:
         if self.portal_url:
-            base = self.portal_url
-        else:
-            scheme = "https" if https_hint else "http"
-            base = f"{scheme}://{self.portal_fqdn}"
+            return self.portal_url.rstrip("/")
+        scheme = "https" if (https_hint or self.cookie_secure) else "http"
+        return f"{scheme}://{self.portal_fqdn}"
+
+    def build_activation_url(self, token: str, *, https_hint: bool = True) -> str:
+        base = self.build_portal_base_url(https_hint=https_hint)
         return f"{base}/#/activate?token={token}"

@@ -27,6 +27,7 @@ from web.app.routers import (
     node_ops,
     routes,
     ssh_keys,
+    sso,
     systemd_ops,
     terminal,
 )
@@ -71,6 +72,7 @@ def create_app(
     app.include_router(admin_settings.router)
     app.include_router(ssh_keys.router)
     app.include_router(routes.router)
+    app.include_router(sso.router)
     app.include_router(docker_ops.router)
     app.include_router(databases.router)
     app.include_router(agy_ops.router)

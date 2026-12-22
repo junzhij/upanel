@@ -356,7 +356,7 @@ def get_user_node_overview(
             rt_map = {}
 
     route_rows = conn.execute(
-        "SELECT id, fqdn, target_port, tls_enabled, enabled FROM proxy_routes WHERE user_id = ?",
+        "SELECT id, fqdn, target_port, tls_enabled, enabled, sso_enabled FROM proxy_routes WHERE user_id = ?",
         (user["id"],),
     ).fetchall()
     routes_by_port: dict[int, list[dict[str, Any]]] = {}
@@ -368,6 +368,7 @@ def get_user_node_overview(
                 "fqdn": str(rr["fqdn"]),
                 "tls_enabled": bool(rr["tls_enabled"]),
                 "enabled": bool(rr["enabled"]),
+                "sso_enabled": bool(rr["sso_enabled"]),
             }
         )
 

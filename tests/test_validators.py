@@ -40,6 +40,9 @@ from shared.validators import (
     validate_screen_send_text,
     validate_screen_session_id,
     validate_ssh_pubkey_line,
+    validate_sso_allowed_users,
+    validate_sso_bypass_paths,
+    validate_sso_mode,
     validate_subdomain_label,
     validate_subnet_cidr,
     validate_systemd_op,
@@ -580,3 +583,35 @@ def test_validate_docker_hostname():
     for bad in ["localhost", "-bad", "bad-", "a..b", "bad_host", "bad host"]:
         with pytest.raises(ValidationError):
             validate_docker_hostname(bad)
+
+
+def test_sso_validators():
+    assert validate_sso_mode(None) == "owner_or_admin"
+    assert validate_sso_mode("") == "owner_or_admin"
+    for mode in ("owner_or_admin", "all_users", "admin_only", "allowlist"):
+        assert validate_sso_mode(mode) == mode
+    with pytest.raises(ValidationError):
+        validate_sso_mode("public")
+
+    assert validate_sso_allowed_users(None) == []
+    assert validate_sso_allowed_users("alice, bob; alice\ncharlie") == ["alice", "bob", "charlie"]
+    assert validate_sso_allowed_users(["alice", "bob"]) == ["alice", "bob"]
+    for bad_users in ["root", ["bad user"], 123]:
+        with pytest.raises(ValidationError):
+            validate_sso_allowed_users(bad_users)
+
+    assert validate_sso_bypass_paths(None) == []
+    assert validate_sso_bypass_paths("/health/, /api/webhook\n/health") == ["/health", "/api/webhook"]
+    assert validate_sso_bypass_paths(["/metrics", "/public/v1/"]) == ["/metrics", "/public/v1"]
+    for bad_paths in [
+        ["/"],
+        ["relative"],
+        ["/api/../secret"],
+        ["//double"],
+        ["/bad;inject"],
+        ["/bad space"],
+        ["/_upanel_sso"],
+        ["/_upanel_sso/callback"],
+    ]:
+        with pytest.raises(ValidationError):
+            validate_sso_bypass_paths(bad_paths)

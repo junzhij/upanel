@@ -2226,3 +2226,417 @@ def test_docker_container_hostname_and_recreate_api(env):
         a == "docker.containers.recreate" and params.get("hostname") == "web-node-2"
         for a, params in worker.calls
     )
+
+
+def test_reverse_proxy_sso_full_flow_and_migration(tmp_path):
+    from urllib.parse import parse_qs, urlsplit
+    import sqlite3
+    from web.app.db import init_db
+
+    # 1. Verify legacy DB without SSO columns migrates cleanly via init_db()
+    legacy_db = str(tmp_path / "legacy.db")
+    lconn = sqlite3.connect(legacy_db)
+    lconn.executescript(
+        """
+        CREATE TABLE proxy_routes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            kind TEXT NOT NULL,
+            base_domain_id INTEGER,
+            subdomain_label TEXT,
+            fqdn TEXT NOT NULL UNIQUE,
+            target_port INTEGER NOT NULL,
+            websocket INTEGER NOT NULL DEFAULT 1,
+            client_max_body TEXT NOT NULL DEFAULT '100m',
+            tls_enabled INTEGER NOT NULL DEFAULT 1,
+            cert_status TEXT NOT NULL DEFAULT 'none',
+            cert_expires_at TEXT,
+            enabled INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        """
+    )
+    lconn.commit()
+    lconn.close()
+    init_db(legacy_db)
+    lconn2 = sqlite3.connect(legacy_db)
+    cols = {r[1] for r in lconn2.execute("PRAGMA table_info(proxy_routes)").fetchall()}
+    lconn2.close()
+    assert {"sso_enabled", "sso_mode", "sso_allowed_users", "sso_bypass_paths"} <= cols
+
+    # 2. Spin up full app with admin + alice + bob
+    db_path = str(tmp_path / "sso.db")
+    settings = Settings(
+        db_path=db_path,
+        worker_sock=str(tmp_path / "w.sock"),
+        worker_token="tok",
+        base_domain="example.com",
+        portal_fqdn="portal.example.com",
+        admin_user="opsadmin",
+        cookie_secure=False,
+    )
+    worker = MockWorker()
+    app = create_app(settings=settings, worker=worker)
+    now = utc_now()
+    with get_conn(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO users
+                (username, display_name, email, role, status, is_existing_os,
+                 home_dir, port_start, port_end, password_hash, created_at, updated_at)
+            VALUES ('opsadmin', 'Ops Admin', 'ops@example.com', 'superadmin', 'active', 1,
+                    '/mnt/data/home/opsadmin', 20000, 20099, ?, ?, ?)
+            """,
+            (hash_password("AdminPass123!"), now, now),
+        )
+        conn.execute(
+            """
+            INSERT INTO base_domains (domain, tls_mode, enabled, created_at)
+            VALUES ('example.com', 'http_only', 1, ?)
+            """,
+            (now,),
+        )
+        conn.commit()
+
+    admin, ah = _login(app, "opsadmin", "AdminPass123!")
+    d_list = admin.get("/api/domains").json()["domains"]
+    bd_id = d_list[0]["id"]
+
+    # Create alice and bob
+    c_alice = admin.post(
+        "/api/admin/users",
+        headers=ah,
+        json={"username": "alice", "email": "alice@example.com"},
+    ).json()
+    alice = TestClient(app)
+    a_act = alice.post(
+        "/api/auth/activate",
+        json={"token": c_alice["activation_token"], "password": "AlicePass123!"},
+    ).json()
+    a_hdr = {"X-CSRF-Token": a_act["csrf_token"]}
+    alice_port = a_act["user"]["port_start"]
+
+    c_bob = admin.post(
+        "/api/admin/users",
+        headers=ah,
+        json={"username": "bob", "email": "bob@example.com"},
+    ).json()
+    bob = TestClient(app)
+    bob.post(
+        "/api/auth/activate",
+        json={"token": c_bob["activation_token"], "password": "BobPassword123!"},
+    )
+
+    # Alice creates an SSO-protected route on example.com
+    r1_resp = alice.post(
+        "/api/users/me/routes",
+        headers=a_hdr,
+        json={
+            "kind": "subdomain",
+            "base_domain_id": bd_id,
+            "subdomain_label": "app1",
+            "target_port": alice_port,
+            "sso_enabled": True,
+            "sso_mode": "owner_or_admin",
+            "sso_bypass_paths": ["/health", "/api/webhook"],
+        },
+    )
+    assert r1_resp.status_code == 200, r1_resp.text
+    r1 = r1_resp.json()["route"]
+    assert r1["sso_enabled"] is True
+    assert r1["sso_mode"] == "owner_or_admin"
+    assert r1["sso_bypass_paths"] == ["/health", "/api/webhook"]
+    assert worker.routes[r1["id"]]["sso_enabled"] is True
+
+    # Alice creates a SECOND SSO-protected route on a custom domain (cross-domain SSO test)
+    r2_resp = alice.post(
+        "/api/users/me/routes",
+        headers=a_hdr,
+        json={
+            "kind": "custom",
+            "custom_domain": "other-app.custom.test",
+            "target_port": alice_port + 1,
+            "sso_enabled": True,
+            "sso_mode": "all_users",
+        },
+    )
+    assert r2_resp.status_code == 200, r2_resp.text
+    r2 = r2_resp.json()["route"]
+
+    # 3. Unauthenticated Nginx auth_request verify + bypass paths
+    anon = TestClient(app)
+    v_unauth = anon.get(
+        "/api/sso/verify",
+        headers={
+            "X-Upanel-Route-Id": str(r1["id"]),
+            "X-Original-Host": "app1.example.com",
+            "X-Original-URI": "/dashboard?tab=1",
+            "X-Original-Method": "GET",
+        },
+    )
+    assert v_unauth.status_code == 401
+    assert v_unauth.headers["x-upanel-orig-method"] == "GET"
+
+    # Bypass path passes WITHOUT identity headers
+    v_bypass = anon.get(
+        "/api/sso/verify",
+        headers={
+            "X-Upanel-Route-Id": str(r1["id"]),
+            "X-Original-Host": "app1.example.com",
+            "X-Original-URI": "/api/webhook/stripe?ok=1",
+            "X-Original-Method": "POST",
+        },
+    )
+    assert v_bypass.status_code == 204
+    assert "x-upanel-user" not in v_bypass.headers
+
+    # Path traversal must NEVER bypass
+    for evil_uri in ("/health/../admin", "/health/%2e%2e/admin", "/health//sub"):
+        v_evil = anon.get(
+            "/api/sso/verify",
+            headers={
+                "X-Upanel-Route-Id": str(r1["id"]),
+                "X-Original-Host": "app1.example.com",
+                "X-Original-URI": evil_uri,
+                "X-Original-Method": "GET",
+            },
+        )
+        assert v_evil.status_code == 401
+
+    # 4. Gate behavior: browser navigation -> 302 to /sso/authorize; API/XHR/POST -> 401 JSON
+    g_html = anon.get(
+        "/api/sso/gate",
+        headers={
+            "X-Upanel-Route-Id": str(r1["id"]),
+            "X-Original-Host": "app1.example.com",
+            "X-Original-Proto": "http",
+            "X-Original-URI": "/dashboard?tab=1",
+            "X-Original-Method": "GET",
+            "Accept": "text/html,application/xhtml+xml",
+            "Sec-Fetch-Mode": "navigate",
+        },
+        follow_redirects=False,
+    )
+    assert g_html.status_code == 302
+    auth_loc = g_html.headers["location"]
+    assert "/sso/authorize?" in auth_loc
+    assert f"route_id={r1['id']}" in auth_loc
+
+    g_api = anon.get(
+        "/api/sso/gate",
+        headers={
+            "X-Upanel-Route-Id": str(r1["id"]),
+            "X-Original-Host": "app1.example.com",
+            "X-Original-Proto": "http",
+            "X-Original-URI": "/api/items",
+            "X-Original-Method": "POST",
+            "Accept": "application/json",
+        },
+        follow_redirects=False,
+    )
+    assert g_api.status_code == 401
+    assert "sso_login_url" in g_api.json()
+
+    # 5. Auto-injected SSO Login Page served when unauthenticated
+    parsed_auth = urlsplit(auth_loc)
+    login_page = anon.get(f"{parsed_auth.path}?{parsed_auth.query}")
+    assert login_page.status_code == 200
+    assert "app1.example.com" in login_page.text
+    assert "/dashboard?tab=1" in login_page.text
+    assert "http://" not in login_page.text.replace("http://portal.example.com", "")
+    assert "https://cdn" not in login_page.text
+
+    # Wrong password rejected
+    bad_login = anon.post(
+        "/sso/authorize",
+        json={
+            "route_id": r1["id"],
+            "next": "/dashboard?tab=1",
+            "proto": "http",
+            "username": "alice",
+            "password": "WrongPassword!",
+        },
+    )
+    assert bad_login.status_code == 401
+
+    # Valid login sets portal session cookie and issues single-use callback ticket
+    ok_login = anon.post(
+        "/sso/authorize",
+        json={
+            "route_id": r1["id"],
+            "next": "/dashboard?tab=1",
+            "proto": "http",
+            "username": "alice",
+            "password": "AlicePass123!",
+        },
+    )
+    assert ok_login.status_code == 200, ok_login.text
+    cb_url = ok_login.json()["redirect_url"]
+    assert cb_url.startswith("http://app1.example.com/_upanel_sso/callback?ticket=")
+    assert settings.cookie_name in anon.cookies
+
+    ticket = parse_qs(urlsplit(cb_url).query)["ticket"][0]
+
+    # Host mismatch on callback rejected (403)
+    host_bad = TestClient(app).get(
+        f"/api/sso/route/{r1['id']}/callback",
+        params={"ticket": ticket},
+        headers={"X-Original-Host": "evil.example.com", "X-Original-Proto": "http"},
+        follow_redirects=False,
+    )
+    assert host_bad.status_code == 403
+
+    # Valid callback sets host-only upanel_proxy_sso cookie and redirects to next URI
+    app1_client = TestClient(app)
+    cb_res = app1_client.get(
+        f"/api/sso/route/{r1['id']}/callback",
+        params={"ticket": ticket},
+        headers={"X-Original-Host": "app1.example.com", "X-Original-Proto": "http"},
+        follow_redirects=False,
+    )
+    assert cb_res.status_code == 302
+    assert cb_res.headers["location"] == "/dashboard?tab=1"
+    assert settings.sso_cookie_name in app1_client.cookies
+
+    # Replaying the same one-time ticket does NOT grant a cookie
+    replay = TestClient(app).get(
+        f"/api/sso/route/{r1['id']}/callback",
+        params={"ticket": ticket},
+        headers={"X-Original-Host": "app1.example.com", "X-Original-Proto": "http"},
+        follow_redirects=False,
+    )
+    assert replay.status_code == 302
+    assert "/sso/authorize?" in replay.headers["location"]
+    assert settings.sso_cookie_name not in replay.cookies
+
+    # 6. Subsequent auth_request verify passes with identity headers + /me works
+    v_ok = app1_client.get(
+        "/api/sso/verify",
+        headers={
+            "X-Upanel-Route-Id": str(r1["id"]),
+            "X-Original-Host": "app1.example.com",
+            "X-Original-URI": "/dashboard?tab=1",
+            "X-Original-Method": "GET",
+        },
+    )
+    assert v_ok.status_code == 204
+    assert v_ok.headers["x-upanel-user"] == "alice"
+    assert v_ok.headers["x-upanel-role"] == "user"
+    assert v_ok.headers["x-upanel-email"] == "alice@example.com"
+
+    me_res = app1_client.get(
+        f"/api/sso/route/{r1['id']}/me",
+        headers={"X-Original-Host": "app1.example.com"},
+    )
+    assert me_res.status_code == 200
+    assert me_res.json()["username"] == "alice"
+    assert me_res.json()["authenticated"] is True
+
+    # 7. True Cross-Domain SSO: `anon` already has portal session -> visiting r2 (custom domain) auto-issues ticket!
+    r2_silent = anon.get(
+        "/sso/authorize",
+        params={"route_id": r2["id"], "next": "/welcome", "proto": "http"},
+        follow_redirects=False,
+    )
+    assert r2_silent.status_code == 302
+    assert r2_silent.headers["location"].startswith(
+        "http://other-app.custom.test/_upanel_sso/callback?ticket="
+    )
+
+    # 8. Policy enforcement: Bob is denied (403) on Alice's owner_or_admin route, allowed after allowlist update
+    bob_auth = bob.get(
+        "/sso/authorize",
+        params={"route_id": r1["id"], "next": "/", "proto": "http"},
+        follow_redirects=False,
+    )
+    assert bob_auth.status_code == 403
+    assert "暂无访问权限" in bob_auth.text
+
+    # Add bob to allowlist
+    upd = alice.patch(
+        f"/api/users/me/routes/{r1['id']}",
+        headers=a_hdr,
+        json={"sso_mode": "allowlist", "sso_allowed_users": ["bob"]},
+    )
+    assert upd.status_code == 200
+    assert upd.json()["route"]["sso_allowed_users"] == ["bob"]
+
+    bob_ok = bob.get(
+        "/sso/authorize",
+        params={"route_id": r1["id"], "next": "/shared", "proto": "http"},
+        follow_redirects=False,
+    )
+    assert bob_ok.status_code == 302
+    assert "ticket=" in bob_ok.headers["location"]
+
+    # 9. Revoke route SSO sessions -> existing app1_client cookie immediately fails verify
+    assert alice.get("/api/users/me/routes").json()["routes"][-1]["sso_active_sessions"] >= 1
+    rev = alice.post(f"/api/users/me/routes/{r1['id']}/sso/revoke", headers=a_hdr)
+    assert rev.status_code == 200
+    assert rev.json()["revoked"] >= 1
+
+    v_after_revoke = app1_client.get(
+        "/api/sso/verify",
+        headers={
+            "X-Upanel-Route-Id": str(r1["id"]),
+            "X-Original-Host": "app1.example.com",
+            "X-Original-URI": "/dashboard",
+            "X-Original-Method": "GET",
+        },
+    )
+    assert v_after_revoke.status_code == 401
+
+    # 10. Portal logout cascades and invalidates newly minted proxy grants too
+    t2_res = anon.get(
+        "/sso/authorize",
+        params={"route_id": r1["id"], "next": "/", "proto": "http"},
+        follow_redirects=False,
+    )
+    t2 = parse_qs(urlsplit(t2_res.headers["location"]).query)["ticket"][0]
+    app1_c2 = TestClient(app)
+    app1_c2.get(
+        f"/api/sso/route/{r1['id']}/callback",
+        params={"ticket": t2},
+        headers={"X-Original-Host": "app1.example.com", "X-Original-Proto": "http"},
+        follow_redirects=False,
+    )
+    assert app1_c2.get(
+        "/api/sso/verify",
+        headers={
+            "X-Upanel-Route-Id": str(r1["id"]),
+            "X-Original-Host": "app1.example.com",
+            "X-Original-URI": "/",
+            "X-Original-Method": "GET",
+        },
+    ).status_code == 204
+
+    me_portal = anon.get("/api/auth/me").json()
+    anon.post("/api/auth/logout", headers={"X-CSRF-Token": me_portal["csrf_token"]})
+    assert app1_c2.get(
+        "/api/sso/verify",
+        headers={
+            "X-Upanel-Route-Id": str(r1["id"]),
+            "X-Original-Host": "app1.example.com",
+            "X-Original-URI": "/",
+            "X-Original-Method": "GET",
+        },
+    ).status_code == 401
+
+    # 11. Route logout clears cookie and renders confirmation page
+    lo = app1_c2.get(
+        f"/api/sso/route/{r1['id']}/logout",
+        headers={"X-Original-Host": "app1.example.com", "X-Original-Proto": "http"},
+    )
+    assert lo.status_code == 200
+    assert "已退出" in lo.text
+
+    # 12. Turning SSO off updates Nginx payload and removes SSO
+    off = alice.patch(
+        f"/api/users/me/routes/{r1['id']}",
+        headers=a_hdr,
+        json={"sso_enabled": False},
+    )
+    assert off.status_code == 200
+    assert off.json()["route"]["sso_enabled"] is False
+    assert worker.routes[r1["id"]]["sso_enabled"] is False

@@ -127,22 +127,52 @@ CREATE TABLE IF NOT EXISTS reserved_labels (
 );
 
 CREATE TABLE IF NOT EXISTS proxy_routes (
-    id              INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id         INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    kind            TEXT NOT NULL CHECK (kind IN ('subdomain', 'custom')),
-    base_domain_id  INTEGER REFERENCES base_domains(id) ON DELETE RESTRICT,
-    subdomain_label TEXT,
-    fqdn            TEXT NOT NULL UNIQUE,
-    target_port     INTEGER NOT NULL,
-    websocket       INTEGER NOT NULL DEFAULT 1,
-    client_max_body TEXT NOT NULL DEFAULT '100m',
-    tls_enabled     INTEGER NOT NULL DEFAULT 1,
-    cert_status     TEXT NOT NULL DEFAULT 'none',
-    cert_expires_at TEXT,
-    enabled         INTEGER NOT NULL DEFAULT 1,
-    created_at      TEXT NOT NULL,
-    updated_at      TEXT NOT NULL
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id           INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    kind              TEXT NOT NULL CHECK (kind IN ('subdomain', 'custom')),
+    base_domain_id    INTEGER REFERENCES base_domains(id) ON DELETE RESTRICT,
+    subdomain_label   TEXT,
+    fqdn              TEXT NOT NULL UNIQUE,
+    target_port       INTEGER NOT NULL,
+    websocket         INTEGER NOT NULL DEFAULT 1,
+    client_max_body   TEXT NOT NULL DEFAULT '100m',
+    tls_enabled       INTEGER NOT NULL DEFAULT 1,
+    cert_status       TEXT NOT NULL DEFAULT 'none',
+    cert_expires_at   TEXT,
+    enabled           INTEGER NOT NULL DEFAULT 1,
+    sso_enabled       INTEGER NOT NULL DEFAULT 0,
+    sso_mode          TEXT NOT NULL DEFAULT 'owner_or_admin',
+    sso_allowed_users TEXT NOT NULL DEFAULT '[]',
+    sso_bypass_paths  TEXT NOT NULL DEFAULT '[]',
+    created_at        TEXT NOT NULL,
+    updated_at        TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS sso_tickets (
+    token_hash      TEXT PRIMARY KEY,
+    route_id        INTEGER NOT NULL REFERENCES proxy_routes(id) ON DELETE CASCADE,
+    session_id      TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    user_id         INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    fqdn            TEXT NOT NULL,
+    next_uri        TEXT NOT NULL DEFAULT '/',
+    expires_at      TEXT NOT NULL,
+    created_at      TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_sso_tickets_expires ON sso_tickets(expires_at);
+
+CREATE TABLE IF NOT EXISTS sso_grants (
+    token_hash      TEXT PRIMARY KEY,
+    route_id        INTEGER NOT NULL REFERENCES proxy_routes(id) ON DELETE CASCADE,
+    session_id      TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    user_id         INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    fqdn            TEXT NOT NULL,
+    expires_at      TEXT NOT NULL,
+    created_at      TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_sso_grants_session ON sso_grants(session_id);
+CREATE INDEX IF NOT EXISTS idx_sso_grants_route ON sso_grants(route_id);
 
 CREATE TABLE IF NOT EXISTS app_settings (
     key             TEXT PRIMARY KEY,
@@ -255,10 +285,28 @@ def get_conn(db_path: str) -> Iterator[sqlite3.Connection]:
         conn.close()
 
 
+def _migrate_schema(conn: sqlite3.Connection) -> None:
+    """Apply idempotent additive column migrations for existing databases."""
+    cols = {
+        str(r["name"])
+        for r in conn.execute("PRAGMA table_info(proxy_routes)").fetchall()
+    }
+    additions = (
+        ("sso_enabled", "INTEGER NOT NULL DEFAULT 0"),
+        ("sso_mode", "TEXT NOT NULL DEFAULT 'owner_or_admin'"),
+        ("sso_allowed_users", "TEXT NOT NULL DEFAULT '[]'"),
+        ("sso_bypass_paths", "TEXT NOT NULL DEFAULT '[]'"),
+    )
+    for col_name, col_def in additions:
+        if col_name not in cols:
+            conn.execute(f"ALTER TABLE proxy_routes ADD COLUMN {col_name} {col_def}")
+
+
 def init_db(db_path: str, *, default_port_block_size: int = 100) -> None:
     now = utc_now()
     with get_conn(db_path) as conn:
         conn.executescript(SCHEMA_SQL)
+        _migrate_schema(conn)
         conn.executemany(
             "INSERT OR IGNORE INTO reserved_labels (label) VALUES (?)",
             [(lbl,) for lbl in DEFAULT_RESERVED_LABELS],

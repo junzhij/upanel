@@ -2397,6 +2397,179 @@ async function viewSshKeys(main) {
 }
 
 /* 3. Reverse Proxy Routes */
+const SSO_MODE_LABELS = {
+  owner_or_admin: "仅所有者与管理员",
+  all_users: "所有活跃用户",
+  admin_only: "仅管理员",
+  allowlist: "白名单成员",
+};
+
+function renderRouteSsoCell(r) {
+  if (!r.sso_enabled) {
+    return `<span class="small muted">未开启</span>`;
+  }
+  const modeLabel = SSO_MODE_LABELS[r.sso_mode] || SSO_MODE_LABELS.owner_or_admin;
+  const extra =
+    r.sso_mode === "allowlist" && Array.isArray(r.sso_allowed_users) && r.sso_allowed_users.length
+      ? ` (${r.sso_allowed_users.length})`
+      : "";
+  const sessNote =
+    r.sso_active_sessions > 0
+      ? `<span class="small muted"> · ${esc(r.sso_active_sessions)} 会话</span>`
+      : "";
+  return `
+    <div class="sso-cell">
+      <span class="badge badge-info sso-badge-on">SSO 已开启</span>
+      <div class="small muted" style="margin-top:3px">${esc(modeLabel + extra)}${sessNote}</div>
+    </div>
+  `;
+}
+
+function openRouteSsoModal(route, onSaved) {
+  const proto = route.cert_status === "inherited" || route.cert_status === "issued" ? "https" : "http";
+  const logoutUrl = `${proto}://${route.fqdn}/_upanel_sso/logout`;
+  const meUrl = `${proto}://${route.fqdn}/_upanel_sso/me`;
+  const allowedText = (route.sso_allowed_users || []).join(", ");
+  const bypassText = (route.sso_bypass_paths || []).join("\n");
+
+  openModal(
+    `SSO 认证配置 — ${route.fqdn}`,
+    `
+      <form id="sso-route-form">
+        <div class="sso-toggle-card">
+          <label class="inline-check sso-toggle-label">
+            <input type="checkbox" id="sso-m-enabled" ${route.sso_enabled ? "checked" : ""} />
+            <div>
+              <div style="font-weight:600">启用 SSO 统一认证模块（自动注入登录界面）</div>
+              <div class="small muted" style="margin-top:2px">开启后访问该域名将自动校验 Upanel SSO 身份；未登录时自动注入登录界面，已登录用户跨域名免密直通。</div>
+            </div>
+          </label>
+        </div>
+
+        <div id="sso-m-fields" class="${route.sso_enabled ? "" : "sso-fields-disabled"}">
+          <div class="field">
+            <label for="sso-m-mode">访问控制策略</label>
+            <select id="sso-m-mode">
+              <option value="owner_or_admin" ${route.sso_mode === "owner_or_admin" ? "selected" : ""}>仅路由所有者与管理员（推荐）</option>
+              <option value="all_users" ${route.sso_mode === "all_users" ? "selected" : ""}>所有 Upanel 活跃用户</option>
+              <option value="admin_only" ${route.sso_mode === "admin_only" ? "selected" : ""}>仅管理员</option>
+              <option value="allowlist" ${route.sso_mode === "allowlist" ? "selected" : ""}>指定白名单用户（含所有者与管理员）</option>
+            </select>
+          </div>
+
+          <div class="field ${route.sso_mode === "allowlist" ? "" : "hidden"}" id="sso-m-users-wrap">
+            <label for="sso-m-users">白名单用户名（逗号或空格分隔）</label>
+            <input id="sso-m-users" type="text" value="${esc(allowedText)}" placeholder="alice, bob" />
+          </div>
+
+          <div class="field">
+            <label for="sso-m-bypass">免认证放行路径前缀（可选，每行一条或逗号分隔）</label>
+            <textarea id="sso-m-bypass" rows="2" placeholder="/health&#10;/api/webhook">${esc(bypassText)}</textarea>
+            <div class="small muted" style="margin-top:4px">匹配的请求将跳过登录验证且自动剥离身份请求头，适用于健康检查与 Webhook 回调。</div>
+          </div>
+        </div>
+
+        <div class="sso-info-card">
+          <div class="sso-info-head">
+            <span>注入端点与上游透传请求头</span>
+            <span class="small muted">当前活跃会话：<strong id="sso-m-sess-cnt">${esc(route.sso_active_sessions || 0)}</strong></span>
+          </div>
+          <div class="sso-info-row">
+            <span class="small muted">站点登出</span>
+            <code class="sso-info-code">${esc(logoutUrl)}</code>
+            <button type="button" class="btn btn-sm" data-copy-sso="${esc(logoutUrl)}">复制</button>
+          </div>
+          <div class="sso-info-row">
+            <span class="small muted">身份接口</span>
+            <code class="sso-info-code">${esc(meUrl)}</code>
+            <button type="button" class="btn btn-sm" data-copy-sso="${esc(meUrl)}">复制</button>
+          </div>
+          <div class="small muted" style="margin-top:8px">
+            透传请求头：<span class="mono">X-Upanel-User</span> · <span class="mono">X-Upanel-Role</span> · <span class="mono">X-Upanel-Email</span> · <span class="mono">X-Forwarded-User</span> · <span class="mono">Remote-User</span>
+          </div>
+        </div>
+
+        <div class="row" style="justify-content:space-between;margin-top:16px">
+          <button type="button" class="btn btn-sm btn-danger-outline" id="sso-m-revoke" ${route.sso_enabled ? "" : "disabled"}>注销该路由全部会话</button>
+          <div class="row">
+            <button type="button" class="btn" id="sso-m-cancel">取消</button>
+            <button type="submit" class="btn btn-primary" id="sso-m-save">保存并生效</button>
+          </div>
+        </div>
+      </form>
+    `,
+    {
+      onMount: (body) => {
+        const enabledEl = document.getElementById("sso-m-enabled");
+        const fieldsEl = document.getElementById("sso-m-fields");
+        const modeEl = document.getElementById("sso-m-mode");
+        const usersWrap = document.getElementById("sso-m-users-wrap");
+        const revokeBtn = document.getElementById("sso-m-revoke");
+
+        const syncState = () => {
+          const on = enabledEl.checked;
+          fieldsEl.classList.toggle("sso-fields-disabled", !on);
+          usersWrap.classList.toggle("hidden", modeEl.value !== "allowlist");
+          revokeBtn.disabled = !on;
+        };
+        enabledEl.onchange = syncState;
+        modeEl.onchange = syncState;
+
+        body.querySelectorAll("[data-copy-sso]").forEach((btn) => {
+          btn.onclick = () => copyText(btn.dataset.copySso);
+        });
+
+        revokeBtn.onclick = async () => {
+          revokeBtn.disabled = true;
+          try {
+            const res = await api(`/api/users/${targetSlug()}/routes/${route.id}/sso/revoke`, {
+              method: "POST",
+            });
+            document.getElementById("sso-m-sess-cnt").textContent = "0";
+            toast(`已注销 ${res.revoked} 个站点 SSO 会话`);
+            if (onSaved) await onSaved();
+          } catch (err) {
+            toast(err.message, "err");
+          } finally {
+            revokeBtn.disabled = !enabledEl.checked;
+          }
+        };
+
+        document.getElementById("sso-m-cancel").onclick = closeModal;
+        document.getElementById("sso-route-form").onsubmit = async (e) => {
+          e.preventDefault();
+          const saveBtn = document.getElementById("sso-m-save");
+          saveBtn.disabled = true;
+          saveBtn.textContent = "应用中…";
+          try {
+            const bodyPayload = {
+              sso_enabled: enabledEl.checked,
+              sso_mode: modeEl.value,
+              sso_allowed_users: document.getElementById("sso-m-users").value.trim(),
+              sso_bypass_paths: document.getElementById("sso-m-bypass").value.trim(),
+            };
+            const res = await api(`/api/users/${targetSlug()}/routes/${route.id}`, {
+              method: "PATCH",
+              body: bodyPayload,
+            });
+            toast(
+              res.route.sso_enabled
+                ? `已为 ${res.route.fqdn} 开启 SSO 认证并注入登录门禁`
+                : `已关闭 ${res.route.fqdn} 的 SSO 认证`
+            );
+            closeModal();
+            if (onSaved) await onSaved(res.route);
+          } catch (err) {
+            toast(err.message, "err");
+            saveBtn.disabled = false;
+            saveBtn.textContent = "保存并生效";
+          }
+        };
+      },
+    }
+  );
+}
+
 async function openCreateRouteModal({ prefillPort = null, onCreated } = {}) {
   const u = state.targetProfile;
   const { domains } = await api("/api/domains");
@@ -2439,6 +2612,34 @@ async function openCreateRouteModal({ prefillPort = null, onCreated } = {}) {
           </div>
         </div>
         <div class="field"><label class="inline-check"><input type="checkbox" id="rf-ws" checked /> 支持 WebSocket</label></div>
+        <div class="sso-toggle-card" style="margin-bottom:14px">
+          <label class="inline-check sso-toggle-label">
+            <input type="checkbox" id="rf-sso" />
+            <div>
+              <div style="font-weight:600">启用 SSO 统一认证（自动注入登录界面）</div>
+              <div class="small muted" style="margin-top:2px">保护无内置登录的 Web 服务，未登录访客自动进入 Upanel SSO 登录页。</div>
+            </div>
+          </label>
+          <div id="rf-sso-fields" class="hidden" style="margin-top:12px">
+            <div class="field">
+              <label for="rf-sso-mode">SSO 访问策略</label>
+              <select id="rf-sso-mode">
+                <option value="owner_or_admin" selected>仅路由所有者与管理员（推荐）</option>
+                <option value="all_users">所有 Upanel 活跃用户</option>
+                <option value="admin_only">仅管理员</option>
+                <option value="allowlist">指定白名单用户（含所有者与管理员）</option>
+              </select>
+            </div>
+            <div class="field hidden" id="rf-sso-users-wrap">
+              <label for="rf-sso-users">白名单用户名（逗号分隔）</label>
+              <input id="rf-sso-users" type="text" placeholder="alice, bob" />
+            </div>
+            <div class="field" style="margin-bottom:0">
+              <label for="rf-sso-bypass">免认证放行路径（可选，逗号分隔）</label>
+              <input id="rf-sso-bypass" type="text" placeholder="/health, /api/webhook" />
+            </div>
+          </div>
+        </div>
         <div class="row" style="justify-content:flex-end">
           <button type="button" class="btn" id="rf-cancel">取消</button>
           <button type="submit" class="btn btn-primary">创建路由</button>
@@ -2455,6 +2656,17 @@ async function openCreateRouteModal({ prefillPort = null, onCreated } = {}) {
             document.getElementById("rk-custom-fields").classList.toggle("hidden", kind !== "custom");
           };
         });
+        const ssoChk = document.getElementById("rf-sso");
+        const ssoFields = document.getElementById("rf-sso-fields");
+        const ssoMode = document.getElementById("rf-sso-mode");
+        const ssoUsersWrap = document.getElementById("rf-sso-users-wrap");
+        const syncSsoCreate = () => {
+          ssoFields.classList.toggle("hidden", !ssoChk.checked);
+          ssoUsersWrap.classList.toggle("hidden", ssoMode.value !== "allowlist");
+        };
+        ssoChk.onchange = syncSsoCreate;
+        ssoMode.onchange = syncSsoCreate;
+
         document.getElementById("rf-cancel").onclick = closeModal;
         document.getElementById("route-form").onsubmit = async (e) => {
           e.preventDefault();
@@ -2464,6 +2676,10 @@ async function openCreateRouteModal({ prefillPort = null, onCreated } = {}) {
               target_port: Number(document.getElementById("rf-port").value),
               client_max_body: document.getElementById("rf-body").value.trim(),
               websocket: document.getElementById("rf-ws").checked,
+              sso_enabled: ssoChk.checked,
+              sso_mode: ssoMode.value,
+              sso_allowed_users: document.getElementById("rf-sso-users").value.trim(),
+              sso_bypass_paths: document.getElementById("rf-sso-bypass").value.trim(),
             };
             if (kind === "subdomain") {
               payload.base_domain_id = Number(document.getElementById("rf-bd").value);
@@ -2472,7 +2688,11 @@ async function openCreateRouteModal({ prefillPort = null, onCreated } = {}) {
               payload.custom_domain = document.getElementById("rf-custom").value.trim();
             }
             const res = await api(`/api/users/${targetSlug()}/routes`, { method: "POST", body: payload });
-            toast(`路由 ${res.route.fqdn} 已生效`);
+            toast(
+              res.route.sso_enabled
+                ? `路由 ${res.route.fqdn} 已生效（已启用 SSO 门禁）`
+                : `路由 ${res.route.fqdn} 已生效`
+            );
             closeModal();
             if (onCreated) await onCreated(res.route);
           } catch (err) {
@@ -2487,11 +2707,12 @@ async function openCreateRouteModal({ prefillPort = null, onCreated } = {}) {
 async function viewRoutes(main) {
   const u = state.targetProfile;
   const { routes } = await api(`/api/users/${targetSlug()}/routes`);
+  const routeById = new Map(routes.map((r) => [String(r.id), r]));
   main.innerHTML = `
     <div class="page-head">
       <div class="page-title-group">
         <h2>反向代理</h2>
-        <p class="page-sub">可用本地端口 <span class="mono">${esc(u.port_start)} – ${esc(u.port_end)}</span></p>
+        <p class="page-sub">可用本地端口 <span class="mono">${esc(u.port_start)} – ${esc(u.port_end)}</span> · 支持单路由 SSO 认证与自动登录页注入</p>
       </div>
       <button class="btn btn-primary" id="btn-add-route">+ 新建路由</button>
     </div>
@@ -2500,11 +2721,11 @@ async function viewRoutes(main) {
         routes.length === 0
           ? `<div class="empty-state">
                <div class="empty-state-title">暂无反向代理路由</div>
-               <div class="small">将运行在本地端口上的 Web 服务或容器绑定到 HTTPS 域名。</div>
+               <div class="small">将运行在本地端口上的 Web 服务或容器绑定到 HTTPS 域名，并可一键开启 Upanel SSO 认证门禁。</div>
              </div>`
           : `<div class="table-wrap">
                <table>
-                 <thead><tr><th>域名</th><th>类型</th><th>上游地址</th><th>证书</th><th>状态</th><th>操作</th></tr></thead>
+                 <thead><tr><th>域名</th><th>类型</th><th>上游地址</th><th>证书</th><th>SSO 认证</th><th>状态</th><th>操作</th></tr></thead>
                  <tbody>
                    ${routes
                      .map(
@@ -2516,9 +2737,11 @@ async function viewRoutes(main) {
                        <td class="small muted">${r.kind === "subdomain" ? "平台子域" : "自定义域"}</td>
                        <td class="mono small">127.0.0.1:${esc(r.target_port)} ${r.websocket ? '<span class="badge">WS</span>' : ""}</td>
                        <td>${statusBadge(r.cert_status)}</td>
+                       <td>${renderRouteSsoCell(r)}</td>
                        <td>${r.enabled ? statusBadge("active") : statusBadge("stopped")}</td>
                        <td>
                          <div class="row">
+                           <button class="btn btn-sm ${r.sso_enabled ? "btn-sso-on" : ""}" data-sso-route="${r.id}">${r.sso_enabled ? "SSO 配置" : "开启 SSO"}</button>
                            ${
                              r.kind === "custom"
                                ? `<button class="btn btn-sm" data-cert-route="${r.id}">${r.cert_status === "issued" ? "续签证书" : "申请证书"}</button>`
@@ -2540,6 +2763,14 @@ async function viewRoutes(main) {
 
   document.getElementById("btn-add-route").onclick = () =>
     openCreateRouteModal({ onCreated: () => viewRoutes(main) });
+
+  main.querySelectorAll("[data-sso-route]").forEach((btn) => {
+    btn.onclick = () => {
+      const route = routeById.get(String(btn.dataset.ssoRoute));
+      if (!route) return;
+      openRouteSsoModal(route, () => viewRoutes(main));
+    };
+  });
 
   main.querySelectorAll("[data-toggle-route]").forEach((btn) => {
     btn.onclick = async () => {
@@ -9890,7 +10121,7 @@ async function viewNode(main, { checkUpstream = false, forceUpstream = false } =
                    const routeBadges = (a.routes || [])
                      .map((r) => {
                        const proto = r.tls_enabled ? "https" : "http";
-                       return `<a class="badge badge-info" href="${proto}://${esc(r.fqdn)}" target="_blank" rel="noopener">${esc(r.fqdn)} ↗</a>`;
+                       return `<a class="badge badge-info" href="${proto}://${esc(r.fqdn)}" target="_blank" rel="noopener">${r.sso_enabled ? "SSO · " : ""}${esc(r.fqdn)} ↗</a>`;
                      })
                      .join(" ");
                    return `

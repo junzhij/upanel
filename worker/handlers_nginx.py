@@ -52,7 +52,12 @@ def _parse_openssl_enddate(output: str) -> str:
 
 
 def _proxy_location_block(
-    upstream: str, *, websocket: bool, client_max_body: str
+    upstream: str,
+    *,
+    websocket: bool,
+    client_max_body: str,
+    sso_route_id: int | None = None,
+    portal_upstream: str = "127.0.0.1:18000",
 ) -> str:
     ws_lines = ""
     if websocket:
@@ -66,18 +71,106 @@ def _proxy_location_block(
             "        proxy_http_version 1.1;\n"
             '        proxy_set_header Connection "";\n'
         )
+    sso_helper_blocks = ""
+    sso_auth_lines = ""
+    sso_identity_headers = ""
+    if sso_route_id is not None:
+        sso_helper_blocks = _route_sso_locations(sso_route_id, portal_upstream)
+        sso_auth_lines = (
+            "        auth_request /_upanel_sso/verify;\n"
+            "        auth_request_set $upanel_sso_user $upstream_http_x_upanel_user;\n"
+            "        auth_request_set $upanel_sso_role $upstream_http_x_upanel_role;\n"
+            "        auth_request_set $upanel_sso_email $upstream_http_x_upanel_email;\n"
+            "        auth_request_set $upanel_sso_orig_method $upstream_http_x_upanel_orig_method;\n"
+            "        error_page 401 = /_upanel_sso/gate;\n"
+            "        error_page 403 = /_upanel_sso/forbidden;\n"
+            "        proxy_intercept_errors off;\n"
+        )
+        sso_identity_headers = (
+            "        proxy_set_header X-Upanel-User $upanel_sso_user;\n"
+            "        proxy_set_header X-Upanel-Role $upanel_sso_role;\n"
+            "        proxy_set_header X-Upanel-Email $upanel_sso_email;\n"
+            "        proxy_set_header X-Forwarded-User $upanel_sso_user;\n"
+            "        proxy_set_header Remote-User $upanel_sso_user;\n"
+        )
     return (
         f"    client_max_body_size {client_max_body};\n"
+        f"{sso_helper_blocks}"
         "    location / {\n"
+        f"{sso_auth_lines}"
         f"        proxy_pass http://{upstream};\n"
         "        proxy_set_header Host $host;\n"
         "        proxy_set_header X-Real-IP $remote_addr;\n"
         "        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n"
         "        proxy_set_header X-Forwarded-Proto $scheme;\n"
+        f"{sso_identity_headers}"
         "        proxy_read_timeout 300s;\n"
         "        proxy_send_timeout 300s;\n"
         f"{ws_lines}"
         "    }\n"
+    )
+
+
+def _route_sso_locations(route_id: int, portal_upstream: str) -> str:
+    return (
+        "    location = /_upanel_sso/verify {\n"
+        "        internal;\n"
+        f"        proxy_pass http://{portal_upstream}/api/sso/verify;\n"
+        "        proxy_pass_request_body off;\n"
+        '        proxy_set_header Content-Length "";\n'
+        "        proxy_set_header Cookie $http_cookie;\n"
+        "        proxy_set_header X-Real-IP $remote_addr;\n"
+        "        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n"
+        f'        proxy_set_header X-Upanel-Route-Id "{route_id}";\n'
+        "        proxy_set_header X-Original-Host $host;\n"
+        "        proxy_set_header X-Original-Proto $scheme;\n"
+        "        proxy_set_header X-Original-URI $request_uri;\n"
+        "        proxy_set_header X-Original-Method $request_method;\n"
+        "        proxy_set_header X-Original-Upgrade $http_upgrade;\n"
+        "    }\n\n"
+        "    location = /_upanel_sso/gate {\n"
+        "        internal;\n"
+        f"        proxy_pass http://{portal_upstream}/api/sso/gate;\n"
+        "        proxy_pass_request_body off;\n"
+        '        proxy_set_header Content-Length "";\n'
+        "        proxy_set_header Host $host;\n"
+        "        proxy_set_header X-Real-IP $remote_addr;\n"
+        "        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n"
+        "        proxy_set_header X-Forwarded-Proto $scheme;\n"
+        f'        proxy_set_header X-Upanel-Route-Id "{route_id}";\n'
+        "        proxy_set_header X-Original-Host $host;\n"
+        "        proxy_set_header X-Original-Proto $scheme;\n"
+        "        proxy_set_header X-Original-URI $request_uri;\n"
+        "        proxy_set_header X-Original-Method $upanel_sso_orig_method;\n"
+        "        proxy_set_header X-Original-Upgrade $http_upgrade;\n"
+        "    }\n\n"
+        "    location = /_upanel_sso/forbidden {\n"
+        "        internal;\n"
+        f"        proxy_pass http://{portal_upstream}/api/sso/forbidden;\n"
+        "        proxy_pass_request_body off;\n"
+        '        proxy_set_header Content-Length "";\n'
+        "        proxy_set_header Host $host;\n"
+        "        proxy_set_header X-Real-IP $remote_addr;\n"
+        "        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n"
+        "        proxy_set_header X-Forwarded-Proto $scheme;\n"
+        f'        proxy_set_header X-Upanel-Route-Id "{route_id}";\n'
+        "        proxy_set_header X-Original-Host $host;\n"
+        "        proxy_set_header X-Original-Proto $scheme;\n"
+        "        proxy_set_header X-Original-URI $request_uri;\n"
+        "        proxy_set_header X-Original-Method $upanel_sso_orig_method;\n"
+        "        proxy_set_header X-Upanel-User $upanel_sso_user;\n"
+        "    }\n\n"
+        "    location ^~ /_upanel_sso/ {\n"
+        f"        proxy_pass http://{portal_upstream}/api/sso/route/{route_id}/;\n"
+        "        proxy_http_version 1.1;\n"
+        "        proxy_set_header Host $host;\n"
+        "        proxy_set_header X-Real-IP $remote_addr;\n"
+        "        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n"
+        "        proxy_set_header X-Forwarded-Proto $scheme;\n"
+        f'        proxy_set_header X-Upanel-Route-Id "{route_id}";\n'
+        "        proxy_set_header X-Original-Host $host;\n"
+        "        proxy_set_header X-Original-Proto $scheme;\n"
+        "    }\n\n"
     )
 
 
@@ -209,14 +302,20 @@ def render_route_conf(
                 container_cert = f"/etc/letsencrypt/live/{fqdn}/fullchain.pem"
                 container_key = f"/etc/letsencrypt/live/{fqdn}/privkey.pem"
 
+    sso_enabled = bool(route.get("sso_enabled", False))
     upstream = f"127.0.0.1:{target_port}"
     proxy = _proxy_location_block(
-        upstream, websocket=websocket, client_max_body=client_max_body
+        upstream,
+        websocket=websocket,
+        client_max_body=client_max_body,
+        sso_route_id=route_id if sso_enabled else None,
+        portal_upstream=cfg.portal_upstream,
     )
+    sso_tag = " [SSO]" if sso_enabled else ""
 
     if cert_path and key_path and container_cert and container_key:
         conf = (
-            f"# Managed by upanel — route {route_id}\n"
+            f"# Managed by upanel — route {route_id}{sso_tag}\n"
             "server {\n"
             "    listen 80;\n"
             "    listen [::]:80;\n"
@@ -239,7 +338,7 @@ def render_route_conf(
         )
     else:
         conf = (
-            f"# Managed by upanel — route {route_id} (HTTP only)\n"
+            f"# Managed by upanel — route {route_id} (HTTP only){sso_tag}\n"
             "server {\n"
             "    listen 80;\n"
             "    listen [::]:80;\n"

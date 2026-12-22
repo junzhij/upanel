@@ -85,6 +85,8 @@ ALLOWED_DOCKER_OPS = frozenset({"start", "stop", "restart"})
 ALLOWED_CONTAINER_OPS = frozenset({"start", "stop", "restart", "remove"})
 ALLOWED_RESTART_POLICIES = frozenset({"no", "always", "unless-stopped", "on-failure"})
 ALLOWED_TLS_MODES = frozenset({"cf_origin", "http_only"})
+ALLOWED_SSO_MODES = frozenset({"owner_or_admin", "all_users", "admin_only", "allowlist"})
+SSO_BYPASS_PATH_RE = re.compile(r"^/[A-Za-z0-9._~@:%+-][A-Za-z0-9._~/@:%+-]{0,119}$")
 ALLOWED_KEYGEN_TYPES = frozenset({"ed25519", "rsa", "ecdsa"})
 ALLOWED_SYSTEMD_SCOPES = frozenset({"user", "system"})
 ALLOWED_SYSTEMD_OPS = frozenset(
@@ -1244,3 +1246,77 @@ def validate_db_collation(value: Any, *, default: str = "utf8mb4_unicode_ci") ->
 
 def validate_db_restart_policy(value: Any) -> str:
     return validate_restart_policy(value)
+
+
+def validate_sso_mode(value: Any) -> str:
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return "owner_or_admin"
+    if not isinstance(value, str):
+        raise ValidationError("SSO mode must be a string")
+    cleaned = value.strip().lower()
+    if cleaned not in ALLOWED_SSO_MODES:
+        raise ValidationError(
+            "SSO 访问策略仅支持 owner_or_admin、all_users、admin_only 或 allowlist"
+        )
+    return cleaned
+
+
+def validate_sso_allowed_users(value: Any) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        raw_items = [x.strip() for x in re.split(r"[\s,;]+", value) if x.strip()]
+    elif isinstance(value, list):
+        raw_items = value
+    else:
+        raise ValidationError("SSO 白名单用户必须为列表或逗号分隔字符串")
+    if len(raw_items) > 64:
+        raise ValidationError("SSO 白名单用户最多支持 64 个")
+    result: list[str] = []
+    seen: set[str] = set()
+    for item in raw_items:
+        uname = validate_username(item, allow_reserved=True)
+        if uname not in seen:
+            seen.add(uname)
+            result.append(uname)
+    return result
+
+
+def validate_sso_bypass_paths(value: Any) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        raw_items = [x.strip() for x in re.split(r"[\r\n,;]+", value) if x.strip()]
+    elif isinstance(value, list):
+        raw_items = value
+    else:
+        raise ValidationError("SSO 放行路径必须为列表或换行/逗号分隔字符串")
+    if len(raw_items) > 16:
+        raise ValidationError("SSO 放行路径最多支持 16 条")
+    result: list[str] = []
+    seen: set[str] = set()
+    for item in raw_items:
+        if not isinstance(item, str):
+            raise ValidationError("放行路径必须为字符串")
+        cleaned = item.strip()
+        if not cleaned:
+            continue
+        if cleaned == "/":
+            raise ValidationError("放行路径不能为根路径 '/'（请直接关闭 SSO）")
+        if len(cleaned) > 1 and cleaned.endswith("/"):
+            cleaned = cleaned.rstrip("/")
+        if (
+            not SSO_BYPASS_PATH_RE.fullmatch(cleaned)
+            or ".." in cleaned
+            or "//" in cleaned
+            or "\\" in cleaned
+            or cleaned == "/_upanel_sso"
+            or cleaned.startswith("/_upanel_sso/")
+        ):
+            raise ValidationError(
+                f"无效的放行路径 '{item}'（须以 '/' 开头、不含 '..' 或空白字符，且不能为保留路径）"
+            )
+        if cleaned not in seen:
+            seen.add(cleaned)
+            result.append(cleaned)
+    return result

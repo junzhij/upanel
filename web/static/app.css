@@ -3227,6 +3227,91 @@ tr:last-child td { border-bottom: none; }
 }
 
 /* =============================================================================
+   Reverse Proxy SSO Configuration
+   ========================================================================== */
+.sso-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  line-height: 1.3;
+}
+
+.sso-badge-on {
+  font-weight: 600;
+}
+
+.btn-sso-on {
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--border));
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+  color: var(--accent);
+}
+
+.btn-sso-on:hover {
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+}
+
+.sso-toggle-card {
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  border-radius: 13px;
+  padding: 13px 14px;
+  margin-bottom: 14px;
+}
+
+.sso-toggle-label {
+  align-items: flex-start !important;
+  gap: 10px !important;
+  cursor: pointer;
+}
+
+.sso-toggle-label input[type="checkbox"] {
+  margin-top: 3px;
+}
+
+.sso-fields-disabled {
+  opacity: 0.48;
+  pointer-events: none;
+}
+
+.sso-info-card {
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  border-radius: 13px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sso-info-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.sso-info-row {
+  display: grid;
+  grid-template-columns: 60px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.sso-info-code {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 5px 9px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--text);
+  overflow-x: auto;
+  white-space: nowrap;
+}
+
+/* =============================================================================
    Accessibility: reduced motion
    ========================================================================== */
 @media (prefers-reduced-motion: reduce) {

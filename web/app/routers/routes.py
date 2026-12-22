@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import sqlite3
 from typing import Any
 
@@ -15,6 +16,9 @@ from shared.validators import (
     validate_client_max_body,
     validate_domain,
     validate_port,
+    validate_sso_allowed_users,
+    validate_sso_bypass_paths,
+    validate_sso_mode,
     validate_subdomain_label,
 )
 from web.app.config import Settings
@@ -49,6 +53,10 @@ class CreateRouteRequest(BaseModel):
     websocket: bool = True
     client_max_body: str = "100m"
     enabled: bool = True
+    sso_enabled: bool = False
+    sso_mode: str = "owner_or_admin"
+    sso_allowed_users: list[str] | str = []
+    sso_bypass_paths: list[str] | str = []
 
 
 class UpdateRouteRequest(BaseModel):
@@ -57,6 +65,30 @@ class UpdateRouteRequest(BaseModel):
     client_max_body: str | None = None
     tls_enabled: bool | None = None
     enabled: bool | None = None
+    sso_enabled: bool | None = None
+    sso_mode: str | None = None
+    sso_allowed_users: list[str] | str | None = None
+    sso_bypass_paths: list[str] | str | None = None
+
+
+def _sso_session_counts(conn: sqlite3.Connection, route_ids: list[int]) -> dict[int, int]:
+    if not route_ids:
+        return {}
+    now = utc_now()
+    placeholders = ",".join("?" for _ in route_ids)
+    rows = conn.execute(
+        f"""
+        SELECT g.route_id, COUNT(*) AS cnt
+        FROM sso_grants g
+        JOIN sessions s ON s.id = g.session_id
+        WHERE g.route_id IN ({placeholders})
+          AND g.expires_at > ?
+          AND s.expires_at > ?
+        GROUP BY g.route_id
+        """,
+        [*route_ids, now, now],
+    ).fetchall()
+    return {int(r["route_id"]): int(r["cnt"]) for r in rows}
 
 
 def _check_port_in_user_block(user: sqlite3.Row, port: int) -> int:
@@ -89,7 +121,13 @@ def list_routes(
         """,
         (user["id"],),
     ).fetchall()
-    return {"routes": [serialize_route(r) for r in rows]}
+    counts = _sso_session_counts(conn, [int(r["id"]) for r in rows])
+    return {
+        "routes": [
+            serialize_route(r, sso_active_sessions=counts.get(int(r["id"]), 0))
+            for r in rows
+        ]
+    }
 
 
 @router.post("")
@@ -105,6 +143,9 @@ def create_route(
     target_port = _check_port_in_user_block(user, payload.target_port)
     try:
         max_body = validate_client_max_body(payload.client_max_body)
+        sso_mode = validate_sso_mode(payload.sso_mode)
+        sso_allowed_users = validate_sso_allowed_users(payload.sso_allowed_users)
+        sso_bypass_paths = validate_sso_bypass_paths(payload.sso_bypass_paths)
     except ValidationError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -170,8 +211,9 @@ def create_route(
         INSERT INTO proxy_routes
             (user_id, kind, base_domain_id, subdomain_label, fqdn, target_port,
              websocket, client_max_body, tls_enabled, cert_status, cert_expires_at,
-             enabled, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)
+             enabled, sso_enabled, sso_mode, sso_allowed_users, sso_bypass_paths,
+             created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             user["id"],
@@ -185,6 +227,10 @@ def create_route(
             cert_status,
             cert_expires_at,
             1 if payload.enabled else 0,
+            1 if payload.sso_enabled else 0,
+            sso_mode,
+            json.dumps(sso_allowed_users, ensure_ascii=False),
+            json.dumps(sso_bypass_paths, ensure_ascii=False),
             now,
             now,
         ),
@@ -213,7 +259,13 @@ def create_route(
         actor_username=str(auth.user["username"]),
         action="route.create",
         target=fqdn,
-        detail={"owner": str(user["username"]), "port": target_port, "kind": kind},
+        detail={
+            "owner": str(user["username"]),
+            "port": target_port,
+            "kind": kind,
+            "sso_enabled": bool(payload.sso_enabled),
+            "sso_mode": sso_mode,
+        },
         ip_address=get_client_ip(request),
     )
     conn.commit()
@@ -250,6 +302,25 @@ def update_route(
         updates["tls_enabled"] = 1 if payload.tls_enabled else 0
     if payload.enabled is not None:
         updates["enabled"] = 1 if payload.enabled else 0
+    if payload.sso_enabled is not None:
+        updates["sso_enabled"] = 1 if payload.sso_enabled else 0
+    if payload.sso_mode is not None:
+        try:
+            updates["sso_mode"] = validate_sso_mode(payload.sso_mode)
+        except ValidationError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if payload.sso_allowed_users is not None:
+        try:
+            allowed_list = validate_sso_allowed_users(payload.sso_allowed_users)
+        except ValidationError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        updates["sso_allowed_users"] = json.dumps(allowed_list, ensure_ascii=False)
+    if payload.sso_bypass_paths is not None:
+        try:
+            bypass_list = validate_sso_bypass_paths(payload.sso_bypass_paths)
+        except ValidationError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        updates["sso_bypass_paths"] = json.dumps(bypass_list, ensure_ascii=False)
 
     if updates:
         updates["updated_at"] = utc_now()
@@ -277,7 +348,9 @@ def update_route(
                 """
                 UPDATE proxy_routes
                 SET target_port = ?, websocket = ?, client_max_body = ?,
-                    tls_enabled = ?, enabled = ?, updated_at = ?
+                    tls_enabled = ?, enabled = ?,
+                    sso_enabled = ?, sso_mode = ?, sso_allowed_users = ?, sso_bypass_paths = ?,
+                    updated_at = ?
                 WHERE id = ?
                 """,
                 (
@@ -286,12 +359,20 @@ def update_route(
                     prev["client_max_body"],
                     prev["tls_enabled"],
                     prev["enabled"],
+                    prev["sso_enabled"],
+                    prev["sso_mode"],
+                    prev["sso_allowed_users"],
+                    prev["sso_bypass_paths"],
                     prev["updated_at"],
                     route_id,
                 ),
             )
             conn.commit()
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        if updates.get("sso_enabled") == 0:
+            conn.execute("DELETE FROM sso_grants WHERE route_id = ?", (route_id,))
+            conn.execute("DELETE FROM sso_tickets WHERE route_id = ?", (route_id,))
 
         record_audit(
             conn,
@@ -306,7 +387,38 @@ def update_route(
 
     refreshed = get_route_with_domain(conn, route_id)
     assert refreshed is not None
-    return {"route": serialize_route(refreshed)}
+    cnt = _sso_session_counts(conn, [route_id]).get(route_id, 0)
+    return {"route": serialize_route(refreshed, sso_active_sessions=cnt)}
+
+
+@router.post("/{route_id}/sso/revoke")
+def revoke_route_sso_sessions(
+    route_id: int,
+    request: Request,
+    auth: AuthContext = Depends(get_current_auth),
+    user: sqlite3.Row = Depends(resolve_target_user),
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict[str, Any]:
+    row = conn.execute(
+        "SELECT id, fqdn FROM proxy_routes WHERE id = ? AND user_id = ?",
+        (route_id, user["id"]),
+    ).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Route not found")
+    cur = conn.execute("DELETE FROM sso_grants WHERE route_id = ?", (route_id,))
+    conn.execute("DELETE FROM sso_tickets WHERE route_id = ?", (route_id,))
+    revoked = int(cur.rowcount or 0)
+    record_audit(
+        conn,
+        actor_user_id=int(auth.user["id"]),
+        actor_username=str(auth.user["username"]),
+        action="route.sso_revoke",
+        target=str(row["fqdn"]),
+        detail={"owner": str(user["username"]), "revoked": revoked},
+        ip_address=get_client_ip(request),
+    )
+    conn.commit()
+    return {"revoked": revoked}
 
 
 @router.delete("/{route_id}")

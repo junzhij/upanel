@@ -2007,3 +2007,49 @@ def test_docker_container_hostname_and_recreate_with_rollback(tmp_path, monkeypa
     inspect_payload[0]["Config"]["Labels"] = {"upanel.db.engine": "postgres"}
     with pytest.raises(ValidationError, match="数据库"):
         handlers_docker.recreate_container(cfg, {"username": "alice", "container": "web-app"})
+
+
+def test_nginx_render_route_with_sso(tmp_path):
+    cfg = _make_cfg(tmp_path)
+    cert_dir = tmp_path / "certs" / "example.com"
+    cert_dir.mkdir(parents=True)
+    (cert_dir / "fullchain.pem").write_text("CERT")
+    (cert_dir / "privkey.pem").write_text("KEY")
+
+    route_sso = {
+        "id": 15,
+        "kind": "subdomain",
+        "base_domain": "example.com",
+        "fqdn": "secure.example.com",
+        "target_port": 20015,
+        "websocket": True,
+        "client_max_body": "50m",
+        "tls_enabled": True,
+        "enabled": True,
+        "sso_enabled": True,
+    }
+    handlers_nginx.sync_route(cfg, {"route": route_sso})
+    conf = (tmp_path / "nginx" / "conf.d" / "route-15.conf").read_text(encoding="utf-8")
+    assert "# Managed by upanel — route 15 [SSO]" in conf
+    assert "location = /_upanel_sso/verify {" in conf
+    assert "proxy_pass http://127.0.0.1:18000/api/sso/verify;" in conf
+    assert 'proxy_set_header X-Upanel-Route-Id "15";' in conf
+    assert "location = /_upanel_sso/gate {" in conf
+    assert "location = /_upanel_sso/forbidden {" in conf
+    assert "location ^~ /_upanel_sso/ {" in conf
+    assert "proxy_pass http://127.0.0.1:18000/api/sso/route/15/;" in conf
+    assert "auth_request /_upanel_sso/verify;" in conf
+    assert "error_page 401 = /_upanel_sso/gate;" in conf
+    assert "error_page 403 = /_upanel_sso/forbidden;" in conf
+    assert "proxy_intercept_errors off;" in conf
+    assert "proxy_set_header X-Upanel-User $upanel_sso_user;" in conf
+    assert "proxy_set_header X-Forwarded-User $upanel_sso_user;" in conf
+    assert "proxy_set_header Remote-User $upanel_sso_user;" in conf
+    # ACME challenge stays outside SSO auth_request
+    assert "location ^~ /.well-known/acme-challenge/" in conf
+
+    # Disabling SSO removes all auth_request directives cleanly
+    handlers_nginx.sync_route(cfg, {"route": {**route_sso, "sso_enabled": False}})
+    conf_off = (tmp_path / "nginx" / "conf.d" / "route-15.conf").read_text(encoding="utf-8")
+    assert "auth_request" not in conf_off
+    assert "/_upanel_sso/" not in conf_off
